@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1064153047044",
+    "project_id": "schubbnwerkstatt",
+    "storage_bucket": "schubbnwerkstatt.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1064153047044:android:aca5ede0459782acbf9551",
+        "android_client_info": {
+          "package_name": "com.rx.sw"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDz3sxCy8djsZBfz0GCNXGSxb15htYcBQA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,26 @@
+# Gradle
+.gradle/
+build/
+app/build/
+.cxx/
+captures/
+local.properties
+
+# Android Studio / IntelliJ
+*.iml
+.idea/workspace.xml
+.idea/caches/
+.idea/libraries/
+.idea/shelf/
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+.idea/.name
+
+# Keystores & Signing
+*.jks
+*.keystore
+keystore.properties
+
+# OS Files
+.DS_Store
+Thumbs.db

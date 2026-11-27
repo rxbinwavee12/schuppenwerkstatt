@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-primary: #F1F3F6;
+    --surface: #FFFFFF;
+    --surface-elevated: #F8FAFC;
+    --text-primary: #11141A;
+    --text-secondary: #5A6577;
+
+    --accent-primary: #E65C00;
+    --accent-hover: #CC5200;
+    --accent-secondary: #FFB020;
+
+    --status-ok: #22C55E;
+    --status-warn: #F59E0B;
+    --status-error: #EF4444;
+
+    --border-color: #DDE2EA;
+  }
+
+  .dark {
+    --bg-primary: #0C0E12;
+    --surface: #151921;
+    --surface-elevated: #1D222D;
+    --text-primary: #F4F6F9;
+    --text-secondary: #94A0B4;
+
+    --accent-primary: #FF6B00;
+    --accent-hover: #FF8524;
+    --accent-secondary: #FFB020;
+
+    --status-ok: #22C55E;
+    --status-warn: #F59E0B;
+    --status-error: #EF4444;
+
+    --border-color: #252B36;
+  }
+}
+
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Hide scrollbar for Chrome, Safari and Opera */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+/* Hide scrollbar for IE, Edge and Firefox */
+.no-scrollbar {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;  /* Firefox */
+}

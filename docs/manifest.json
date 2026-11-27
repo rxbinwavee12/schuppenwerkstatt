@@ -1,0 +1,24 @@
+{
+  "name": "Schuppenwerkstatt",
+  "short_name": "Schuppen",
+  "description": "Digitale Zentrale für Schrauber & Crew",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0C0E12",
+  "background_color": "#0C0E12",
+  "icons": [
+    {
+      "src": "./icon.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
