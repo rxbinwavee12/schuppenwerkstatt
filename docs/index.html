@@ -9,8 +9,24 @@
   <meta name="apple-mobile-web-app-title" content="Schuppenwerkstatt">
   <title>Schuppenwerkstatt</title>
 
+  <script>
+    // NOTFALL-FEHLERFÄNGER
+    function showFatalError(msg, source, lineno, colno, error) {
+      var overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100000;background:#ff3b30;color:white;padding:24px;font-family:monospace;font-size:12px;overflow-wrap:break-word;';
+      overlay.innerHTML = '<h3 style="margin:0 0 8px 0;font-size:16px;">App Crash</h3>' +
+                          '<div><b>Msg:</b> ' + msg + '</div>' +
+                          (source ? '<div><b>Src:</b> ' + source + ' (Line ' + lineno + ')</div>' : '') +
+                          (error && error.stack ? '<div style="margin-top:8px;white-space:pre-wrap;">' + error.stack + '</div>' : '') +
+                          '<button onclick="location.reload()" style="margin-top:16px;padding:8px 16px;background:white;color:black;border:none;border-radius:4px;font-weight:bold;">Neu laden</button>';
+      document.body.appendChild(overlay);
+    }
+    window.onerror = showFatalError;
+    window.onunhandledrejection = function(event) { showFatalError("Unhandled Promise: " + (event.reason ? event.reason.message : "Unknown"), null, null, null, event.reason); };
+  </script>
+
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css?v=4.3">
+  <link rel="stylesheet" href="./styles.css">
   <link rel="icon" href="./icon.jpg">
   <link rel="apple-touch-icon" href="./icon.jpg">
 </head>
@@ -29,12 +45,10 @@
     </div>
   </div>
 
-  <!-- Onboarding Modal (entfernt, Registrierung läuft jetzt über auth-modal) -->
-
   <!-- Approval Gate Screen -->
   <div id="approval-gate-screen" class="hidden" style="position:fixed;top:0;left:0;right:0;bottom:0;background:var(--background);z-index:9998;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;">
     <div style="width:120px;height:120px;margin-bottom:32px;">
-      <img src="./icon.jpg" style="width:100%;height:100%;border-radius:24px;object-fit:cover;box-shadow:0 8px 32px rgba(0,0,0,0.5);">
+      <img src="./icon.jpg" alt="Logo" style="width:100%;height:100%;border-radius:24px;object-fit:cover;box-shadow:0 8px 32px rgba(0,0,0,0.5);">
     </div>
     <h2 id="approval-title" style="font-size:24px;color:var(--warn);margin-bottom:12px;">WARTE AUF FREISCHALTUNG</h2>
     <div id="approval-user-info" style="font-size:18px;font-weight:bold;color:var(--text);margin-bottom:16px;"></div>
@@ -139,6 +153,6 @@
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 
-  <script defer src="./app.js?v=4.3"></script>
+  <script defer src="./app.js"></script>
 </body>
 </html>
