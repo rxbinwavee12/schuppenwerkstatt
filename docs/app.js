@@ -86,6 +86,10 @@ function initFirebase() {
         if (doc.exists) {
           live.currentUser = { id: doc.id, ...doc.data() };
           checkApprovalState();
+        } else {
+          // If no doc, log out or show approval gate
+          showToast('Kein Profil gefunden.', 'error');
+          auth.signOut();
         }
       }, err => showToast('User-Sync Fehler: ' + err.message, 'error'));
     } else {
@@ -172,16 +176,21 @@ async function fireAdd(col, data) {
     data.createdAt = Date.now();
     data.updatedAt = Date.now();
     await db.collection(col).add(data);
+    showToast('Erfolgreich hinzugefügt', 'ok');
   } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 }
 async function fireUpdate(col, docId, data) {
   try {
     data.updatedAt = Date.now();
     await db.collection(col).doc(docId).update(data);
+    showToast('Erfolgreich aktualisiert', 'ok');
   } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 }
 async function fireDelete(col, docId) {
-  try { await db.collection(col).doc(docId).delete(); } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+  try {
+    await db.collection(col).doc(docId).delete();
+    showToast('Erfolgreich gelöscht', 'ok');
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 }
 
 // Auth UI Logic
@@ -353,6 +362,18 @@ function timeAgo(ms) {
   return `Vor ${Math.floor(hrs/24)} Tagen`;
 }
 
+// Goto Admin Center
+window.goToAdminCenter = function() {
+  if (!isAdmin()) return;
+  currentTab = 'crew';
+  document.getElementById('pause-overlay').classList.add('hidden');
+  renderApp('');
+  setTimeout(() => {
+    const ac = document.getElementById('admin-center-card');
+    if(ac) ac.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 120);
+};
+
 // Rendering
 const contentArea = document.getElementById('content');
 
@@ -380,7 +401,7 @@ function renderApp(direction = 'fade-slide-right') {
   if (pauseOverlay) {
     if (currentTab === 'fridge' && !live.adminSettings.shedModuleEnabled) {
       let innerBtn = isAdmin()
-        ? `<button class="btn btn-primary w-full" onclick="currentTab='crew'; renderApp(''); setTimeout(()=>document.getElementById('sys-admin-zentrale').scrollIntoView({behavior:'smooth'}), 300);">In Admin-Zentrale aktivieren</button>`
+        ? `<button class="btn btn-primary w-full" onclick="window.goToAdminCenter()">In Admin-Zentrale aktivieren</button>`
         : `<button class="btn btn-secondary w-full" style="pointer-events:none;">🔒 Freischaltung nur durch Admins</button>`;
 
       pauseOverlay.innerHTML = `
@@ -482,6 +503,7 @@ function renderDashboard() {
           <div class="text-small" style="margin-bottom:16px;">Aktuell läuft keine Umfrage</div>
         </div>
       `}
+      ${isAdmin() ? `<button class="btn btn-secondary w-full" style="margin-top:16px; border-style:dashed;" onclick="openPollForm()">+ Neue Umfrage</button>` : ''}
     </div>`;
 }
 
@@ -496,7 +518,7 @@ function renderGarage() {
       <div>
         ${live.vehicles.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px;">
-            <div class="text-small" style="margin-bottom:16px;">Keine Fahrzeuge hinterlegt</div>
+            <div class="text-small">Noch keine Fahrzeuge hinterlegt</div>
           </div>
         ` : live.vehicles.map(v => {
           let tc='ok', tt='OK';
@@ -509,8 +531,12 @@ function renderGarage() {
              }
           }
           return `
-          <div class="card" style="padding:22px;">
-            <div class="flex justify-between items-start mb-1">
+          <div class="card" style="padding:22px; position:relative;">
+            ${isAdmin() ? `<div style="position:absolute; top:12px; right:12px; display:flex; gap:6px;">
+               <button onclick="openVehicleForm('${v.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+               <button onclick="deleteVehicle('${v.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--danger);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+            </div>` : ''}
+            <div class="flex justify-between items-start mb-1" style="${isAdmin()?'padding-right:70px;':''}">
               <h3 class="card-title">${v.name}</h3>
               <span class="pill ${v.status==='Läuft'?'ok':v.status==='Baustelle'?'danger':'warn'}">${v.status}</span>
             </div>
@@ -520,7 +546,7 @@ function renderGarage() {
                 <div class="text-small">PS</div><div style="font-weight:700; font-size:16px;">${v.ps}</div>
               </div>
               <div style="flex:1; text-align:center; border-right:1px solid var(--border);">
-                <div class="text-small">KM</div><div style="font-weight:700; font-size:16px;">${(v.mileage/1000).toFixed(0)}k</div>
+                <div class="text-small">KM</div><div style="font-weight:700; font-size:16px;">${v.mileage? (v.mileage/1000).toFixed(0)+'k' : '-'}</div>
               </div>
               <div style="flex:1; text-align:center;">
                 <div class="text-small">TÜV</div><div style="font-weight:700; font-size:16px; color:var(--${tc});">${v.tuev||tt}</div>
@@ -528,6 +554,7 @@ function renderGarage() {
             </div>
           </div>
         `}).join('')}
+        ${isAdmin() ? `<button class="btn btn-secondary w-full" style="border-style:dashed; margin-top:16px;" onclick="openVehicleForm()">+ Auto hinzufügen</button>` : ''}
       </div>
     ` : `
       <div style="display:flex; flex-direction:column; gap:16px;">
@@ -612,28 +639,33 @@ function renderSound() {
       <div class="spot-list">
         ${live.spots.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px;">
-            <div class="text-small" style="margin-bottom:16px;">Keine Treffpunkte gespeichert</div>
+            <div class="text-small">Noch keine Treffpunkte gespeichert</div>
           </div>
         ` : live.spots.filter(s => spotsFilter==='Alle' || s.cat === spotsFilter).map(s => `
-          <div class="card spot-card">
-            <div class="spot-header">
+          <div class="card spot-card" style="position:relative;">
+            ${isAdmin() ? `<div style="position:absolute; top:12px; right:12px; display:flex; gap:6px;">
+               <button onclick="openSpotForm('${s.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+               <button onclick="deleteSpot('${s.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--danger);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+            </div>` : ''}
+            <div class="spot-header" style="${isAdmin()?'padding-right:70px;':''}">
               <h3 class="card-title" style="text-transform: none; letter-spacing: normal;">${s.name}</h3><span class="pill">${s.cat}</span>
             </div>
             <div class="spot-address">📍 ${s.address}</div>
-            <div class="spot-note">"${s.note}"</div>
+            ${s.note ? `<div class="spot-note">"${s.note}"</div>` : ''}
             <div class="spot-actions">
               <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address || s.name)}" target="_blank" class="spot-btn btn-spot-navi">Navi</a>
               <button onclick="shareSpot('${s.id}')" class="spot-btn btn-spot-share">Treffpunkt</button>
             </div>
           </div>
         `).join('')}
+        ${isAdmin() ? `<button class="btn btn-secondary w-full" style="border-style:dashed; margin-top:16px;" onclick="openSpotForm()">+ Neuer Spot</button>` : ''}
       </div>
     ` : `
       <div>
         <div class="section-title">CREW PLAYLISTS</div>
         ${live.playlists.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px; margin-bottom:16px;">
-            <div class="text-small" style="margin-bottom:16px;">Keine Playlists hinterlegt</div>
+            <div class="text-small">Keine Playlists hinterlegt</div>
           </div>
         ` : live.playlists.map(p => `
           <a href="${p.url}" target="_blank" class="card" style="flex-direction:row; align-items:center; padding:18px; text-decoration:none;">
@@ -647,7 +679,7 @@ function renderSound() {
         <div class="section-title">TRACK WUNSCHLISTE</div>
         ${live.songRequests.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px; margin-bottom:16px;">
-            <div class="text-small" style="margin-bottom:16px;">Keine Songwünsche</div>
+            <div class="text-small">Keine Songwünsche</div>
           </div>
         ` : live.songRequests.map(t => `
           <div class="card card-row" style="padding:16px;">
@@ -662,7 +694,7 @@ function renderSound() {
 
 function renderCrew() {
   const adminBlock = isAdmin() ? `
-    <div id="sys-admin-zentrale" class="section-title" style="color:var(--warn); margin-top:24px;">🛡️ ADMIN-ZENTRALE</div>
+    <div id="admin-center-card" class="section-title" style="color:var(--warn); margin-top:24px;">🛡️ ADMIN-ZENTRALE</div>
     <div class="card" style="padding:16px; border:1px solid var(--warn);">
       <h3 style="font-size:14px; margin-bottom:12px; color:var(--warn);">⏳ Ausstehende Freischaltungen</h3>
       ${live.users.filter(u => u.role === 'pending').map(u => `
@@ -720,19 +752,31 @@ function renderCrew() {
     <div class="card" style="padding:20px;">
       <button onclick="window.AndroidBridge?window.AndroidBridge.shareText('🚨 Liegengeblieben! Brauche kurz Hilfe/Werkzeug aus dem Kofferraum-Helfer!'):window.open('https://wa.me/?text='+encodeURIComponent('🚨 Liegengeblieben! Brauche kurz Hilfe/Werkzeug aus dem Kofferraum-Helfer!'),'_blank')" class="btn" style="background:rgba(239, 68, 68, 0.1); color:var(--danger); border:1px solid rgba(239, 68, 68, 0.3); margin-bottom:16px; height:50px;">🚨 Pannen-Hilferuf an WhatsApp</button>
       <div style="display:flex; flex-direction:column; gap:10px;">
-        ${live.trunkGear.length === 0 ? `<div style="text-align:center; padding:10px;"><div class="text-small">Kein Werkzeug registriert</div></div>`
-          : live.trunkGear.map(h => `<div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-elevated); padding:12px 16px; border-radius:12px;"><span class="text-body" style="font-weight:600;">${h.item}</span><span class="text-small">bei ${h.owner}</span></div>`).join('')}
+        ${live.trunkGear.length === 0 ? `<div style="text-align:center; padding:10px;"><div class="text-small">Noch kein Werkzeug eingetragen</div></div>`
+          : live.trunkGear.map(h => `<div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-elevated); padding:12px 16px; border-radius:12px; position:relative;">
+            <div><div class="text-body" style="font-weight:600;">${h.item}</div><div class="text-small">bei ${h.owner}</div></div>
+            ${isAdmin() ? `<div style="display:flex; gap:6px;">
+               <button onclick="openTrunkForm('${h.id}')" style="background:transparent;border:none;color:var(--text);padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+               <button onclick="deleteTrunk('${h.id}')" style="background:transparent;border:none;color:var(--danger);padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+            </div>` : ''}
+          </div>`).join('')}
       </div>
+      ${isAdmin() ? `<button class="btn btn-secondary w-full" style="border-style:dashed; margin-top:16px;" onclick="openTrunkForm()">+ Ausrüstung hinzufügen</button>` : ''}
     </div>
 
     <div class="section-title">ZITATE & LEGENDEN</div>
     <div style="display:flex; flex-direction:column;">
         ${live.quotes.length === 0 ? `<div class="card" style="align-items:center; padding:32px 20px;"><div class="text-small">Noch keine Zitate vorhanden</div></div>`
           : live.quotes.map(q => `
-          <div class="card" style="border-left: 4px solid var(--accent); padding:20px;">
-            <div class="text-body" style="font-style:italic; margin-bottom:10px;">"${q.text}"</div>
-            <div class="flex justify-between items-center"><div class="text-small">- ${q.author}, ${q.date}</div></div>
+          <div class="card" style="border-left: 4px solid var(--accent); padding:20px; position:relative;">
+            ${isAdmin() ? `<div style="position:absolute; top:12px; right:12px; display:flex; gap:6px;">
+               <button onclick="openQuoteForm('${q.id}')" style="background:transparent;border:none;color:var(--text);padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+               <button onclick="deleteQuote('${q.id}')" style="background:transparent;border:none;color:var(--danger);padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+            </div>` : ''}
+            <div class="text-body" style="font-style:italic; margin-bottom:10px; ${isAdmin()?'padding-right:50px;':''} ">"${q.text}"</div>
+            <div class="flex justify-between items-center"><div class="text-small">- ${q.author}, ${q.date||''}</div></div>
           </div>`).join('')}
+        ${isAdmin() ? `<button class="btn btn-secondary w-full" style="border-style:dashed; margin-top:16px;" onclick="openQuoteForm()">+ Neues Zitat</button>` : ''}
     </div>
 
     ${adminBlock}
@@ -761,9 +805,162 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.3 – Approval & Live Sync</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.4 – Admin CRUD & Sync Fix</span>
     </div>`;
 }
+
+// Admin CRUD functions
+window.openPollForm = function() {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  openSheet(`<h2 style="margin-bottom:24px;">Neue Umfrage</h2>
+    <label class="text-small" style="margin-bottom:6px; display:block;">Frage</label>
+    <input type="text" id="form-poll-q" style="margin-bottom:16px;">
+    <label class="text-small" style="margin-bottom:6px; display:block;">Optionen (Kommasepariert)</label>
+    <input type="text" id="form-poll-opts" placeholder="Option 1, Option 2, ..." style="margin-bottom:24px;">
+    <button class="btn btn-primary w-full" onclick="savePoll()">Speichern</button>`);
+};
+window.savePoll = async function() {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const q = document.getElementById('form-poll-q').value.trim();
+  const optsRaw = document.getElementById('form-poll-opts').value.split(',').map(s=>s.trim()).filter(s=>s);
+  if(!q || optsRaw.length<2){ showToast('Bitte Frage und mind. 2 Optionen angeben', 'error'); return; }
+  await fireAdd('polls', { q, opts: optsRaw, votes: {} });
+  closeSheet();
+};
+
+window.openVehicleForm = function(id = null) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const v = id ? live.vehicles.find(x=>x.id===id) : null;
+  openSheet(`<h2 style="margin-bottom:24px;">${v?'Auto bearbeiten':'Neues Auto'}</h2>
+    <input type="text" id="v-name" placeholder="Marke/Modell" value="${v?v.name:''}" style="margin-bottom:12px;">
+    <input type="text" id="v-plate" placeholder="Kennzeichen" value="${v?v.plate||'':''}" style="margin-bottom:12px;">
+    <input type="text" id="v-owner" placeholder="Besitzer" value="${v?v.owner:''}" style="margin-bottom:12px;">
+    <div style="display:flex; gap:10px; margin-bottom:12px;">
+      <input type="number" id="v-year" placeholder="Baujahr" value="${v?v.year:''}" style="flex:1;">
+      <input type="number" id="v-ps" placeholder="PS" value="${v?v.ps:''}" style="flex:1;">
+    </div>
+    <div style="display:flex; gap:10px; margin-bottom:12px;">
+      <input type="number" id="v-km" placeholder="Kilometer" value="${v?v.mileage:''}" style="flex:1;">
+      <input type="text" id="v-tuev" placeholder="TÜV (MM/JJJJ)" value="${v?v.tuev||'':''}" style="flex:1;">
+    </div>
+    <select id="v-stat" style="margin-bottom:24px;">
+      <option value="Läuft" ${v&&v.status==='Läuft'?'selected':''}>Läuft</option>
+      <option value="Werkstatt" ${v&&v.status==='Werkstatt'?'selected':''}>Werkstatt</option>
+      <option value="Baustelle" ${v&&v.status==='Baustelle'?'selected':''}>Baustelle</option>
+    </select>
+    <button class="btn btn-primary w-full" onclick="saveVehicle('${id||''}')">Speichern</button>`);
+};
+window.saveVehicle = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const data = {
+    name: document.getElementById('v-name').value.trim(),
+    plate: document.getElementById('v-plate').value.trim(),
+    owner: document.getElementById('v-owner').value.trim(),
+    year: parseInt(document.getElementById('v-year').value)||0,
+    ps: parseInt(document.getElementById('v-ps').value)||0,
+    mileage: parseInt(document.getElementById('v-km').value)||0,
+    tuev: document.getElementById('v-tuev').value.trim(),
+    status: document.getElementById('v-stat').value
+  };
+  if(!data.name || !data.owner) { showToast('Pflichtfelder: Name, Besitzer', 'error'); return; }
+  if(id) await fireUpdate('vehicles', id, data);
+  else await fireAdd('vehicles', data);
+  closeSheet();
+};
+window.deleteVehicle = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  if(confirm('Wirklich löschen?')) await fireDelete('vehicles', id);
+};
+
+window.openSpotForm = function(id = null) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const s = id ? live.spots.find(x=>x.id===id) : null;
+  openSheet(`<h2 style="margin-bottom:24px;">${s?'Spot bearbeiten':'Neuer Spot'}</h2>
+    <input type="text" id="s-name" placeholder="Name (z.B. McD, Aral)" value="${s?s.name:''}" style="margin-bottom:12px;">
+    <select id="s-cat" style="margin-bottom:12px;">
+      ${['Parkplatz','Waschbox','Tanke','Essen','Schrauberplatz','Geheimspot'].map(c=>`<option value="${c}" ${s&&s.cat===c?'selected':''}>${c}</option>`).join('')}
+    </select>
+    <div style="display:flex; gap:10px; margin-bottom:12px;">
+      <input type="text" id="s-addr" placeholder="Adresse / Koordinaten" value="${s?s.address:''}" style="flex:1;">
+      <button class="btn btn-secondary" onclick="getGpsForSpot()" style="padding:0 12px;" title="GPS abfragen">📍</button>
+    </div>
+    <input type="text" id="s-note" placeholder="Crew-Notiz (Optional)" value="${s?s.note||'':''}" style="margin-bottom:24px;">
+    <button class="btn btn-primary w-full" onclick="saveSpot('${id||''}')">Speichern</button>`);
+};
+window.getGpsForSpot = function() {
+  navigator.geolocation.getCurrentPosition(pos => {
+    document.getElementById('s-addr').value = `${pos.coords.latitude}, ${pos.coords.longitude}`;
+  }, err => showToast('GPS Fehler: ' + err.message, 'error'));
+};
+window.saveSpot = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const data = {
+    name: document.getElementById('s-name').value.trim(),
+    cat: document.getElementById('s-cat').value,
+    address: document.getElementById('s-addr').value.trim(),
+    note: document.getElementById('s-note').value.trim()
+  };
+  if(!data.name || !data.address) { showToast('Pflichtfelder: Name, Adresse', 'error'); return; }
+  if(id) await fireUpdate('spots', id, data);
+  else await fireAdd('spots', data);
+  closeSheet();
+};
+window.deleteSpot = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  if(confirm('Wirklich löschen?')) await fireDelete('spots', id);
+};
+
+window.openTrunkForm = function(id = null) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const t = id ? live.trunkGear.find(x=>x.id===id) : null;
+  openSheet(`<h2 style="margin-bottom:24px;">${t?'Helfer bearbeiten':'Neuer Helfer'}</h2>
+    <input type="text" id="t-item" placeholder="Gegenstand (z.B. Wagenheber)" value="${t?t.item:''}" style="margin-bottom:12px;">
+    <input type="text" id="t-owner" placeholder="Besitzer / Auto" value="${t?t.owner:''}" style="margin-bottom:12px;">
+    <input type="text" id="t-note" placeholder="Kurze Notiz" value="${t?t.note||'':''}" style="margin-bottom:24px;">
+    <button class="btn btn-primary w-full" onclick="saveTrunk('${id||''}')">Speichern</button>`);
+};
+window.saveTrunk = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const data = {
+    item: document.getElementById('t-item').value.trim(),
+    owner: document.getElementById('t-owner').value.trim(),
+    note: document.getElementById('t-note').value.trim()
+  };
+  if(!data.item || !data.owner) { showToast('Pflichtfelder: Gegenstand, Besitzer', 'error'); return; }
+  if(id) await fireUpdate('trunkGear', id, data);
+  else await fireAdd('trunkGear', data);
+  closeSheet();
+};
+window.deleteTrunk = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  if(confirm('Wirklich löschen?')) await fireDelete('trunkGear', id);
+};
+
+window.openQuoteForm = function(id = null) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const q = id ? live.quotes.find(x=>x.id===id) : null;
+  openSheet(`<h2 style="margin-bottom:24px;">${q?'Zitat bearbeiten':'Neues Zitat'}</h2>
+    <input type="text" id="q-text" placeholder="Spruch/Zitat" value="${q?q.text:''}" style="margin-bottom:12px;">
+    <input type="text" id="q-author" placeholder="Von wem" value="${q?q.author:''}" style="margin-bottom:12px;">
+    <input type="text" id="q-date" placeholder="Datum / Kontext (Optional)" value="${q?q.date||'':''}" style="margin-bottom:24px;">
+    <button class="btn btn-primary w-full" onclick="saveQuote('${id||''}')">Speichern</button>`);
+};
+window.saveQuote = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const data = {
+    text: document.getElementById('q-text').value.trim(),
+    author: document.getElementById('q-author').value.trim(),
+    date: document.getElementById('q-date').value.trim()
+  };
+  if(!data.text || !data.author) { showToast('Pflichtfelder: Text, Autor', 'error'); return; }
+  if(id) await fireUpdate('quotes', id, data);
+  else await fireAdd('quotes', data);
+  closeSheet();
+};
+window.deleteQuote = async function(id) {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  if(confirm('Wirklich löschen?')) await fireDelete('quotes', id);
+};
 
 // Action Helpers
 window.changeSubTab = function(t, st) { vibrate(10); if(t === 'garage') subTabGarage = st; if(t === 'spots') subTabSpots = st; renderApp(''); };
@@ -778,7 +975,7 @@ window.updatePresence = async function(status) {
 window.setSchuppenStatus = async function(s) {
   vibrate(20);
   try {
-    await db.collection('config').doc('hubStatus').set({ state: s, updatedBy: live.currentUser.name, updatedByUid: live.currentUser.id, updatedAt: Date.now() });
+    await db.collection('config').doc('hubStatus').set({ state: s, updatedBy: live.currentUser.name, updatedByUid: live.currentUser.id, updatedAt: Date.now() }, { merge: true });
   } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
 
@@ -821,7 +1018,7 @@ window.setRole = async function(uid, role) {
 
 window.toggleShedModule = async function(enabled) {
   try {
-    await db.collection('config').doc('adminSettings').update({ shedModuleEnabled: enabled, updatedAt: Date.now() });
+    await db.collection('config').doc('adminSettings').set({ shedModuleEnabled: enabled, updatedAt: Date.now() }, { merge: true });
   } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
 
@@ -872,6 +1069,7 @@ document.body.addEventListener('click', e => {
 });
 
 window.editLinks = function() {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
   openSheet(`<h2 style="margin-bottom:24px;">Gruppen-Links</h2>
     <div style="display:flex; flex-direction:column; gap:16px; margin-bottom:30px;">
       <div><label class="text-small" style="margin-bottom:6px; display:block;">WhatsApp-Gruppe</label><input type="text" id="link-wa" value="${live.adminSettings.groupLinks.whatsapp}"></div>
@@ -883,14 +1081,15 @@ window.editLinks = function() {
 };
 
 window.saveLinks = async function() {
+  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
   try {
-    await db.collection('config').doc('adminSettings').update({
+    await db.collection('config').doc('adminSettings').set({
       'groupLinks.whatsapp': document.getElementById('link-wa').value.trim(),
       'groupLinks.instagram': document.getElementById('link-ig').value.trim(),
       'groupLinks.snapchat': document.getElementById('link-sc').value.trim(),
       'groupLinks.discord': document.getElementById('link-dc').value.trim(),
       updatedAt: Date.now()
-    });
+    }, { merge: true });
     closeSheet();
   } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
