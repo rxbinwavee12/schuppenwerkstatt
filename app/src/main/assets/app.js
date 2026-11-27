@@ -15,13 +15,20 @@ let userDocListener = null;
 let isAuthLoading = false;
 let authMode = 'login';
 
+const DEFAULT_GROUP_LINKS = {
+  whatsapp: 'https://chat.whatsapp.com/FGbk0q0kjmhDI9UXSt4TMg?s=cl&p=a&iam=2',
+  instagram: 'https://ig.me/j/Aba2upRTlMZi1d6g/',
+  snapchat: 'https://snapchat.com/t/zl8CtdS1',
+  discord: ''
+};
+
 let localState = JSON.parse(localStorage.getItem(DB_KEY)) || { theme: 'dark', hapticsEnabled: true };
 function saveLocalState() { localStorage.setItem(DB_KEY, JSON.stringify(localState)); }
 
 let live = {
   currentUser: null,
   hubStatus: { state: 'closed', updatedBy: '', updatedByUid: '', updatedAt: 0 },
-  adminSettings: { shedModuleEnabled: false, groupLinks: { whatsapp:'', instagram:'', snapchat:'', discord:'' }, rules: [] },
+  adminSettings: { shedModuleEnabled: false, groupLinks: { ...DEFAULT_GROUP_LINKS }, rules: [] },
   users: [], polls: [], vehicles: [], sprintRuns: [], spots: [], playlists: [],
   songRequests: [], trunkGear: [], quotes: [], fridgeItems: [], cashEntries: [], shoppingItems: []
 };
@@ -153,7 +160,16 @@ function startAppListeners() {
   };
 
   listenDoc('config/hubStatus', data => { live.hubStatus = data; renderApp(''); });
-  listenDoc('config/adminSettings', data => { live.adminSettings = data; renderApp(''); });
+  listenDoc('config/adminSettings', data => {
+    live.adminSettings = {
+      ...live.adminSettings,
+      ...data,
+      shedModuleEnabled: Boolean(data.shedModuleEnabled),
+      groupLinks: { ...DEFAULT_GROUP_LINKS, ...(data.groupLinks || data.links || {}) },
+      rules: Array.isArray(data.rules) ? data.rules : []
+    };
+    renderApp('');
+  });
   listenCol('users', 'createdAt', 'users');
   listenCol('polls', 'createdAt', 'polls');
   listenCol('vehicles', 'createdAt', 'vehicles');
@@ -735,6 +751,8 @@ function renderCrew() {
     </div>
   ` : '';
 
+  const links = { ...DEFAULT_GROUP_LINKS, ...(live.adminSettings?.groupLinks || {}) };
+
   return `
     <header class="flex justify-between items-center mb-6"><h1 class="header-title">CREW & SYSTEM</h1></header>
 
@@ -743,9 +761,9 @@ function renderCrew() {
       ${isAdmin() ? `<button onclick="editLinks()" class="text-accent text-small font-bold" style="padding:4px;">Bearbeiten</button>` : ''}
     </div>
     <div class="groups-grid">
-      <a href="${live.adminSettings.groupLinks.whatsapp}" target="_blank" class="group-tile whatsapp-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>WhatsApp</span></a>
-      <a href="${live.adminSettings.groupLinks.instagram}" target="_blank" class="group-tile instagram-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg><span>Instagram</span></a>
-      <a href="${live.adminSettings.groupLinks.snapchat}" target="_blank" class="group-tile snapchat-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2"/><path d="M21 8.5A2.5 2.5 0 0 0 18.5 6H5.5A2.5 2.5 0 0 0 3 8.5v7.76"/></svg><span>Snapchat</span></a>
+      <a href="${links.whatsapp}" target="_blank" class="group-tile whatsapp-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>WhatsApp</span></a>
+      <a href="${links.instagram}" target="_blank" class="group-tile instagram-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg><span>Instagram</span></a>
+      <a href="${links.snapchat}" target="_blank" class="group-tile snapchat-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2"/><path d="M21 8.5A2.5 2.5 0 0 0 18.5 6H5.5A2.5 2.5 0 0 0 3 8.5v7.76"/></svg><span>Snapchat</span></a>
     </div>
 
     <div class="section-title">KOFFERRAUM-HELFER</div>
@@ -805,7 +823,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.4 – Admin CRUD & Sync Fix</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.4.1 – Fix Group Links</span>
     </div>`;
 }
 
@@ -1070,12 +1088,13 @@ document.body.addEventListener('click', e => {
 
 window.editLinks = function() {
   if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const links = { ...DEFAULT_GROUP_LINKS, ...(live.adminSettings?.groupLinks || {}) };
   openSheet(`<h2 style="margin-bottom:24px;">Gruppen-Links</h2>
     <div style="display:flex; flex-direction:column; gap:16px; margin-bottom:30px;">
-      <div><label class="text-small" style="margin-bottom:6px; display:block;">WhatsApp-Gruppe</label><input type="text" id="link-wa" value="${live.adminSettings.groupLinks.whatsapp}"></div>
-      <div><label class="text-small" style="margin-bottom:6px; display:block;">Instagram</label><input type="text" id="link-ig" value="${live.adminSettings.groupLinks.instagram}"></div>
-      <div><label class="text-small" style="margin-bottom:6px; display:block;">Snapchat</label><input type="text" id="link-sc" value="${live.adminSettings.groupLinks.snapchat}"></div>
-      <div><label class="text-small" style="margin-bottom:6px; display:block;">Discord</label><input type="text" id="link-dc" value="${live.adminSettings.groupLinks.discord}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">WhatsApp-Gruppe</label><input type="text" id="link-wa" value="${links.whatsapp}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">Instagram</label><input type="text" id="link-ig" value="${links.instagram}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">Snapchat</label><input type="text" id="link-sc" value="${links.snapchat}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">Discord</label><input type="text" id="link-dc" value="${links.discord}"></div>
     </div>
     <div class="flex gap-3"><button class="btn btn-primary w-full" onclick="saveLinks()">Speichern</button></div>`);
 };
