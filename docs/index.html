@@ -10,7 +10,7 @@
   <title>Schuppenwerkstatt</title>
 
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=4.3">
   <link rel="icon" href="./icon.jpg">
   <link rel="apple-touch-icon" href="./icon.jpg">
 </head>
@@ -29,20 +29,17 @@
     </div>
   </div>
 
-  <!-- Onboarding Modal -->
-  <div id="onboarding" class="hidden">
-    <div class="onboarding-card">
-      <h2 style="margin-bottom:16px;">Willkommen in der Crew!</h2>
-      <input type="text" id="ob-name" placeholder="Dein Spitzname..." style="margin-bottom:16px;">
-      <select id="ob-role" style="margin-bottom:24px;">
-        <option value="Stammgast">Stammgast</option>
-        <option value="Chef-Schrauber">Chef-Schrauber</option>
-        <option value="Elektrik/IT">Elektrik/IT</option>
-        <option value="Getränke-Wart">Getränke-Wart</option>
-        <option value="Sound-DJ">Sound-DJ</option>
-      </select>
-      <button class="btn btn-primary w-full" onclick="finishOnboarding()">Einchecken</button>
+  <!-- Onboarding Modal (entfernt, Registrierung läuft jetzt über auth-modal) -->
+
+  <!-- Approval Gate Screen -->
+  <div id="approval-gate-screen" class="hidden" style="position:fixed;top:0;left:0;right:0;bottom:0;background:var(--background);z-index:9998;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;">
+    <div style="width:120px;height:120px;margin-bottom:32px;">
+      <img src="./icon.jpg" style="width:100%;height:100%;border-radius:24px;object-fit:cover;box-shadow:0 8px 32px rgba(0,0,0,0.5);">
     </div>
+    <h2 id="approval-title" style="font-size:24px;color:var(--warn);margin-bottom:12px;">WARTE AUF FREISCHALTUNG</h2>
+    <div id="approval-user-info" style="font-size:18px;font-weight:bold;color:var(--text);margin-bottom:16px;"></div>
+    <p id="approval-desc" style="color:var(--text-muted);margin-bottom:48px;line-height:1.5;">Sobald ein Admin dich freischaltet, öffnet sich die App automatisch.</p>
+    <button class="btn btn-secondary w-full" onclick="logoutFirebase()">Abmelden</button>
   </div>
 
   <!-- Main App Shell -->
@@ -134,11 +131,14 @@
     </div>
   </div>
 
+  <!-- Toast Notification Container -->
+  <div id="toast-container" style="position:fixed; top:24px; left:50%; transform:translateX(-50%); z-index:10000; display:flex; flex-direction:column; gap:8px;"></div>
+
   <!-- Firebase Compat SDKs (Zero-Build CDN) -->
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 
-  <script defer src="./app.js"></script>
+  <script defer src="./app.js?v=4.3"></script>
 </body>
 </html>

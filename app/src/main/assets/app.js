@@ -1,6 +1,4 @@
-const DB_KEY = 'schuppenwerkstatt_live_v3';
-const DATA_VERSION = 5;
-
+const DB_KEY = 'schuppenwerkstatt_local_v4';
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA7rx2ioY8ekBAdaJ2xdBlI63Tsz5JC5Ps",
   authDomain: "schubbnwerkstatt.firebaseapp.com",
@@ -8,69 +6,73 @@ const FIREBASE_CONFIG = {
   projectId: "schubbnwerkstatt",
   storageBucket: "schubbnwerkstatt.firebasestorage.app",
   messagingSenderId: "1064153047044",
-  appId: "1:1064153047044:web:5f82c2ad2b002027bf9551",
-  measurementId: "G-V2BMQ6NHQJ"
+  appId: "1:1064153047044:web:5f82c2ad2b002027bf9551"
 };
 
-let db, auth, unsubscribeSnapshot = null;
+let db, auth;
+let unsubscribeList = [];
+let userDocListener = null;
+let isAuthLoading = false;
+let authMode = 'login';
 
-const defaultData = {
-  theme: 'dark', user: null, schuppenStatus: 'CLOSE', statusAuthor: '', statusTime: Date.now(),
-  dataVersion: DATA_VERSION,
-  links: {
-    whatsapp: 'https://chat.whatsapp.com/FGbk0q0kjmhDI9UXSt4TMg?s=cl&p=a&iam=2',
-    instagram: 'https://ig.me/j/Aba2upRTlMZi1d6g/',
-    snapchat: 'https://snapchat.com/t/zl8CtdS1',
-    discord: 'https://discord.gg/'
-  },
-  settings: { shedModuleEnabled: false, hapticsEnabled: true },
-  presence: [],
-  polls: [],
-  vehicles: [],
-  spots: [],
-  playlists: [],
-  tracks: [],
-  trunkHelper: [],
-  quotes: [],
-  rules: [],
-  drinks: [],
-  balance: 0.00
+let localState = JSON.parse(localStorage.getItem(DB_KEY)) || { theme: 'dark', hapticsEnabled: true };
+function saveLocalState() { localStorage.setItem(DB_KEY, JSON.stringify(localState)); }
+
+let live = {
+  currentUser: null,
+  hubStatus: { state: 'closed', updatedBy: '', updatedByUid: '', updatedAt: 0 },
+  adminSettings: { shedModuleEnabled: false, groupLinks: { whatsapp:'', instagram:'', snapchat:'', discord:'' }, rules: [] },
+  users: [], polls: [], vehicles: [], sprintRuns: [], spots: [], playlists: [],
+  songRequests: [], trunkGear: [], quotes: [], fridgeItems: [], cashEntries: [], shoppingItems: []
 };
 
-let state = JSON.parse(localStorage.getItem(DB_KEY)) || { ...defaultData };
-// KRITISCHER FIX: Falls state aus alten Versionen stammt, wo arrays fehlen, sicher aufbauen!
-if (!state.dataVersion || state.dataVersion < DATA_VERSION) {
-  state.links = { ...defaultData.links };
-  if (!state.settings) state.settings = { ...defaultData.settings };
-  state.settings.shedModuleEnabled = false;
-  state.presence = Array.isArray(state.presence) ? state.presence : [];
-  state.polls = Array.isArray(state.polls) && state.polls.length > 0 ? state.polls : [...defaultData.polls];
-  state.spots = Array.isArray(state.spots) && state.spots.length > 0 ? state.spots : [...defaultData.spots];
-  state.playlists = Array.isArray(state.playlists) && state.playlists.length > 0 ? state.playlists : [...defaultData.playlists];
-  state.tracks = Array.isArray(state.tracks) && state.tracks.length > 0 ? state.tracks : [...defaultData.tracks];
-  state.trunkHelper = Array.isArray(state.trunkHelper) && state.trunkHelper.length > 0 ? state.trunkHelper : [...defaultData.trunkHelper];
-  state.quotes = Array.isArray(state.quotes) && state.quotes.length > 0 ? state.quotes : [...defaultData.quotes];
-  state.rules = Array.isArray(state.rules) && state.rules.length > 0 ? state.rules : [...defaultData.rules];
+// UI State
+const tabs = ['dashboard', 'garage', 'fridge', 'sound', 'crew'];
+let currentTab = 'dashboard';
+let subTabGarage = 'cars';
+let subTabSpots = 'spots';
+let obdFilter = '';
+let spotsFilter = 'Alle';
+const obd2codes = [
+  { c: 'P0101', d: 'Luftmassenmesser Signal unplausibel', u: 'LMM defekt, Falschluft, Kabelbruch' },
+  { c: 'P0118', d: 'Kühlmittelsensor Signal zu hoch', u: 'Sensor defekt, Kabelbruch, Stecker' },
+  { c: 'P0171', d: 'Gemisch zu mager (Bank 1)', u: 'Falschluft, LMM defekt, Kraftstoffdruck' },
+  { c: 'P0300', d: 'Fehlzündungen erkannt (mehrere)', u: 'Zündspule, Kerzen, Injektor, Kompression' },
+  { c: 'P0340', d: 'Nockenwellensensor Signal', u: 'Sensor defekt, Steuerzeiten verstellt' },
+  { c: 'P0401', d: 'AGR-System Durchfluss zu gering', u: 'AGR-Ventil verkokt, Unterdruckschlauch' },
+  { c: 'P0420', d: 'Katalysator-Wirkungsgrad zu gering', u: 'Kat defekt, Lambdasonde defekt' },
+  { c: 'P0505', d: 'Leerlaufregelung Fehlfunktion', u: 'Leerlaufsteller, Drosselklappe' }
+];
 
-  if (state.vehicles) {
-    state.vehicles = state.vehicles.filter(v => ['Limousine', 'Kompakt', 'Kombi', 'Coupé', 'SUV', 'Cabrio', 'Projektauto'].includes(v.type));
-  }
-  if (!state.vehicles || state.vehicles.length === 0) state.vehicles = [...defaultData.vehicles];
+window.showToast = function(msg, type = 'error') {
+  const container = document.getElementById('toast-container');
+  if(!container) return;
+  const toast = document.createElement('div');
+  toast.style.background = type === 'error' ? 'var(--danger)' : 'var(--ok)';
+  toast.style.color = '#fff';
+  toast.style.padding = '12px 24px';
+  toast.style.borderRadius = '30px';
+  toast.style.fontWeight = 'bold';
+  toast.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
+  toast.innerText = msg;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s';
+    setTimeout(() => toast.remove(), 300);
+  }, 4000);
+};
 
-  state.dataVersion = DATA_VERSION;
-  saveState();
+function vibrate(ms) {
+  if (!localState.hapticsEnabled) return;
+  if (window.AndroidBridge && window.AndroidBridge.vibrate) window.AndroidBridge.vibrate(ms);
+  else if (navigator.vibrate) navigator.vibrate(ms);
 }
 
-function saveState() {
-  localStorage.setItem(DB_KEY, JSON.stringify(state));
-  if (db && auth && auth.currentUser) {
-    db.collection('schuppen').doc('live').set(state).catch(console.error);
-  }
-}
+function isAdmin() { return live.currentUser && live.currentUser.role === 'admin'; }
 
 function initFirebase() {
   if (!window.firebase) { setTimeout(initFirebase, 100); return; }
-
   if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
   db = firebase.firestore();
   auth = firebase.auth();
@@ -79,41 +81,119 @@ function initFirebase() {
     if (user) {
       document.getElementById('auth-modal').classList.add('hidden');
       setAuthLoading(false);
-
-      if (unsubscribeSnapshot) unsubscribeSnapshot();
-      unsubscribeSnapshot = db.collection('schuppen').doc('live').onSnapshot(doc => {
+      if (userDocListener) userDocListener();
+      userDocListener = db.collection('users').doc(user.uid).onSnapshot(doc => {
         if (doc.exists) {
-          const remoteState = doc.data();
-          if (remoteState.dataVersion >= state.dataVersion) {
-            state = remoteState;
-            localStorage.setItem(DB_KEY, JSON.stringify(state));
-            renderApp('');
-          }
-        } else {
-          saveState(); // Init cloud db
+          live.currentUser = { id: doc.id, ...doc.data() };
+          checkApprovalState();
         }
-      });
+      }, err => showToast('User-Sync Fehler: ' + err.message, 'error'));
     } else {
       document.getElementById('auth-modal').classList.remove('hidden');
+      document.getElementById('approval-gate-screen').classList.add('hidden');
+      document.getElementById('app').style.display = 'none';
+      stopAppListeners();
+      live.currentUser = null;
     }
   });
 }
 
-let isAuthLoading = false;
-let authMode = 'login';
+function checkApprovalState() {
+  if(!live.currentUser) return;
+  const role = live.currentUser.role;
+  const gate = document.getElementById('approval-gate-screen');
+  const app = document.getElementById('app');
+  const title = document.getElementById('approval-title');
+  const info = document.getElementById('approval-user-info');
 
+  if (role === 'admin' || role === 'member') {
+    gate.classList.add('hidden');
+    app.style.display = 'flex';
+    if(unsubscribeList.length === 0) startAppListeners();
+    renderApp('');
+  } else {
+    gate.classList.remove('hidden');
+    app.style.display = 'none';
+    stopAppListeners();
+    info.innerText = `${live.currentUser.name} (${live.currentUser.email})`;
+    if (role === 'rejected') {
+      title.innerText = 'ZUGANG ABGELEHNT';
+      title.style.color = 'var(--danger)';
+    } else {
+      title.innerText = 'WARTE AUF FREISCHALTUNG';
+      title.style.color = 'var(--warn)';
+    }
+  }
+}
+
+function stopAppListeners() {
+  unsubscribeList.forEach(unsub => unsub());
+  unsubscribeList = [];
+}
+
+function startAppListeners() {
+  stopAppListeners();
+  const listenDoc = (path, cb) => {
+    const parts = path.split('/');
+    unsubscribeList.push(db.collection(parts[0]).doc(parts[1]).onSnapshot(doc => {
+      if(doc.exists) cb({ id: doc.id, ...doc.data() });
+    }, err => showToast('Sync Fehler (' + path + '): ' + (err.code||err.message), 'error')));
+  };
+  const listenCol = (col, sortField, arrName) => {
+    let q = db.collection(col);
+    if(sortField) q = q.orderBy(sortField, 'desc');
+    unsubscribeList.push(q.onSnapshot(snap => {
+      live[arrName] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderApp('');
+    }, err => showToast('Sync Fehler (' + col + '): ' + (err.code||err.message), 'error')));
+  };
+
+  listenDoc('config/hubStatus', data => { live.hubStatus = data; renderApp(''); });
+  listenDoc('config/adminSettings', data => { live.adminSettings = data; renderApp(''); });
+  listenCol('users', 'createdAt', 'users');
+  listenCol('polls', 'createdAt', 'polls');
+  listenCol('vehicles', 'createdAt', 'vehicles');
+  listenCol('sprintRuns', 'createdAt', 'sprintRuns');
+  listenCol('spots', 'createdAt', 'spots');
+  listenCol('playlists', 'createdAt', 'playlists');
+  listenCol('songRequests', 'createdAt', 'songRequests');
+  listenCol('trunkGear', 'createdAt', 'trunkGear');
+  listenCol('quotes', 'createdAt', 'quotes');
+  listenCol('fridgeItems', 'name', 'fridgeItems');
+  listenCol('cashEntries', 'createdAt', 'cashEntries');
+  listenCol('shoppingItems', 'createdAt', 'shoppingItems');
+}
+
+// Data Helpers
+async function fireAdd(col, data) {
+  try {
+    data.createdByUid = live.currentUser.id;
+    data.createdBy = live.currentUser.name;
+    data.createdAt = Date.now();
+    data.updatedAt = Date.now();
+    await db.collection(col).add(data);
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+}
+async function fireUpdate(col, docId, data) {
+  try {
+    data.updatedAt = Date.now();
+    await db.collection(col).doc(docId).update(data);
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+}
+async function fireDelete(col, docId) {
+  try { await db.collection(col).doc(docId).delete(); } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+}
+
+// Auth UI Logic
 window.switchAuthMode = function(mode) {
   if (isAuthLoading) return;
   authMode = mode;
   document.getElementById('auth-mode-login').className = mode === 'login' ? 'auth-mode-btn active' : 'auth-mode-btn';
   document.getElementById('auth-mode-register').className = mode === 'register' ? 'auth-mode-btn active' : 'auth-mode-btn';
-
   document.getElementById('auth-name-group').style.display = mode === 'register' ? 'block' : 'none';
   document.getElementById('auth-forgot-link').style.display = mode === 'login' ? 'block' : 'none';
-
   const btn = document.getElementById('auth-main-btn');
   btn.innerHTML = mode === 'login' ? 'Einloggen' : 'Account erstellen';
-
   document.getElementById('auth-error').classList.add('hidden');
 };
 
@@ -133,7 +213,6 @@ function setAuthLoading(loading, success = false) {
   const form = document.getElementById('auth-form');
   const btn = document.getElementById('auth-main-btn');
   const errBox = document.getElementById('auth-error');
-
   document.getElementById('auth-email').disabled = loading;
   document.getElementById('auth-pass').disabled = loading;
   document.getElementById('auth-name').disabled = loading;
@@ -158,7 +237,6 @@ function setAuthLoading(loading, success = false) {
 function showAuthError(code) {
   const box = document.getElementById('auth-error');
   const txt = document.getElementById('auth-error-text');
-
   let msg = 'Anmeldung fehlgeschlagen. Bitte Eingaben prüfen.';
   if (code === 'auth/invalid-email') msg = 'Bitte gib eine gültige E-Mail-Adresse ein.';
   else if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/user-not-found') msg = 'E-Mail oder Passwort stimmt nicht.';
@@ -169,7 +247,6 @@ function showAuthError(code) {
 
   txt.innerText = msg;
   box.classList.remove('hidden');
-
   box.classList.remove('shake');
   void box.offsetWidth;
   box.classList.add('shake');
@@ -177,37 +254,22 @@ function showAuthError(code) {
 
 window.executeAuth = async function() {
   if (isAuthLoading) return;
-
   const email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
-
-  if (!email || !pass) {
-    showAuthError('auth/invalid-email');
-    return;
-  }
-
+  if (!email || !pass) { showAuthError('auth/invalid-email'); return; }
   setAuthLoading(true);
-
   try {
     if (authMode === 'login') {
       await auth.signInWithEmailAndPassword(email, pass);
     } else {
       const name = document.getElementById('auth-name').value.trim();
       if (!name) throw { code: 'auth/invalid-name', message: 'Bitte Spitzname eingeben' };
-
       const cred = await auth.createUserWithEmailAndPassword(email, pass);
       await db.collection('users').doc(cred.user.uid).set({
-        uid: cred.user.uid,
-        name: name,
-        email: email,
-        role: 'member',
-        crewTitle: 'Fahrer',
-        carLabel: '',
-        avatarColor: '#FF6B00',
-        avatarDataUrl: '',
-        presenceStatus: 'out',
-        createdAt: Date.now(),
-        updatedAt: Date.now()
+        uid: cred.user.uid, name: name, email: email,
+        role: 'pending', crewTitle: 'Anwärter', carLabel: '',
+        avatarColor: '#FF6B00', avatarDataUrl: '', presenceStatus: 'out',
+        createdAt: Date.now(), updatedAt: Date.now()
       });
     }
     setAuthLoading(false, true);
@@ -221,11 +283,7 @@ window.executeAuth = async function() {
 window.resetPassword = async function() {
   if (isAuthLoading) return;
   const email = document.getElementById('auth-email').value.trim();
-  if (!email) {
-    showAuthError('auth/invalid-email');
-    return;
-  }
-
+  if (!email) { showAuthError('auth/invalid-email'); return; }
   setAuthLoading(true);
   try {
     await auth.sendPasswordResetEmail(email);
@@ -239,27 +297,19 @@ window.resetPassword = async function() {
 
 window.logoutFirebase = () => {
   if(auth) {
-    if(unsubscribeSnapshot) unsubscribeSnapshot();
+    stopAppListeners();
+    if(userDocListener) userDocListener();
     auth.signOut();
   }
 };
 
+// UI Utils
 function applyTheme() {
   const root = document.documentElement;
   const meta = document.getElementById('theme-color-meta');
-  let t = state.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : state.theme;
+  let t = localState.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : localState.theme;
   root.className = t;
   meta.setAttribute('content', t === 'dark' ? '#0C0E12' : '#EEF1F5');
-}
-
-function vibrate(ms) {
-  if (!state.settings.hapticsEnabled) return;
-  if (window.AndroidBridge && window.AndroidBridge.vibrate) window.AndroidBridge.vibrate(ms);
-  else if (navigator.vibrate) navigator.vibrate(ms);
-}
-
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(console.error));
 }
 
 const sheetOverlay = document.getElementById('sheet-overlay');
@@ -280,45 +330,17 @@ window.closeSheet = function() {
   setTimeout(() => sheetContent.innerHTML = '', 300);
 };
 
-sheetOverlay.addEventListener('click', closeSheet);
-bottomSheet.addEventListener('touchstart', e => { sheetStartY = e.touches[0].clientY; sheetCurrentY = 0; }, {passive:true});
-bottomSheet.addEventListener('touchmove', e => {
-  const y = e.touches[0].clientY - sheetStartY;
-  if (y > 0) { sheetCurrentY = y; bottomSheet.style.transform = `translateY(${y}px)`; }
-}, {passive:true});
-bottomSheet.addEventListener('touchend', () => {
-  if (sheetCurrentY > 100) closeSheet();
-  else bottomSheet.style.transform = `translateY(0px)`;
-});
-
-const contentArea = document.getElementById('content');
-const tabs = ['dashboard', 'garage', 'fridge', 'sound', 'crew'];
-let currentTab = 'dashboard';
-let subTabGarage = 'cars';
-let subTabSpots = 'spots';
-let obdFilter = '';
-let spotsFilter = 'Alle';
-
-const obd2codes = [
-  { c: 'P0101', d: 'Luftmassenmesser Signal unplausibel', u: 'LMM defekt, Falschluft, Kabelbruch' },
-  { c: 'P0118', d: 'Kühlmittelsensor Signal zu hoch', u: 'Sensor defekt, Kabelbruch, Stecker' },
-  { c: 'P0171', d: 'Gemisch zu mager (Bank 1)', u: 'Falschluft, LMM defekt, Kraftstoffdruck' },
-  { c: 'P0300', d: 'Fehlzündungen erkannt (mehrere)', u: 'Zündspule, Kerzen, Injektor, Kompression' },
-  { c: 'P0340', d: 'Nockenwellensensor Signal', u: 'Sensor defekt, Steuerzeiten verstellt' },
-  { c: 'P0401', d: 'AGR-System Durchfluss zu gering', u: 'AGR-Ventil verkokt, Unterdruckschlauch' },
-  { c: 'P0420', d: 'Katalysator-Wirkungsgrad zu gering', u: 'Kat defekt, Lambdasonde defekt' },
-  { c: 'P0505', d: 'Leerlaufregelung Fehlfunktion', u: 'Leerlaufsteller, Drosselklappe' }
-];
-
-function getTuevStatus(tuevStr) {
-  if (!tuevStr) return { c: 'muted', t: 'Unbekannt' };
-  const parts = tuevStr.split('/');
-  if(parts.length !== 2) return { c: 'muted', t: tuevStr };
-  const d = new Date(parseInt(parts[1]), parseInt(parts[0])-1, 1);
-  const diff = (d.getTime() - new Date().getTime()) / 86400000;
-  if (diff < 0) return { c: 'danger', t: 'Abgelaufen' };
-  if (diff < 60) return { c: 'warn', t: 'Bald fällig' };
-  return { c: 'ok', t: 'OK' };
+if(sheetOverlay) {
+  sheetOverlay.addEventListener('click', closeSheet);
+  bottomSheet.addEventListener('touchstart', e => { sheetStartY = e.touches[0].clientY; sheetCurrentY = 0; }, {passive:true});
+  bottomSheet.addEventListener('touchmove', e => {
+    const y = e.touches[0].clientY - sheetStartY;
+    if (y > 0) { sheetCurrentY = y; bottomSheet.style.transform = `translateY(${y}px)`; }
+  }, {passive:true});
+  bottomSheet.addEventListener('touchend', () => {
+    if (sheetCurrentY > 100) closeSheet();
+    else bottomSheet.style.transform = `translateY(0px)`;
+  });
 }
 
 function timeAgo(ms) {
@@ -331,7 +353,11 @@ function timeAgo(ms) {
   return `Vor ${Math.floor(hrs/24)} Tagen`;
 }
 
+// Rendering
+const contentArea = document.getElementById('content');
+
 function renderApp(direction = 'fade-slide-right') {
+  if(!live.currentUser) return;
   try {
     const views = { dashboard: renderDashboard, garage: renderGarage, fridge: renderFridge, sound: renderSound, crew: renderCrew };
     if (views[currentTab]) {
@@ -352,15 +378,19 @@ function renderApp(direction = 'fade-slide-right') {
 
   const pauseOverlay = document.getElementById('pause-overlay');
   if (pauseOverlay) {
-    if (currentTab === 'fridge' && !state.settings.shedModuleEnabled) {
+    if (currentTab === 'fridge' && !live.adminSettings.shedModuleEnabled) {
+      let innerBtn = isAdmin()
+        ? `<button class="btn btn-primary w-full" onclick="currentTab='crew'; renderApp(''); setTimeout(()=>document.getElementById('sys-admin-zentrale').scrollIntoView({behavior:'smooth'}), 300);">In Admin-Zentrale aktivieren</button>`
+        : `<button class="btn btn-secondary w-full" style="pointer-events:none;">🔒 Freischaltung nur durch Admins</button>`;
+
       pauseOverlay.innerHTML = `
         <div style="background:rgba(21, 25, 33, 0.95); backdrop-filter:blur(16px); border:1px solid var(--border); padding:32px 24px; border-radius:28px; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,0.6); max-width: 400px; width:100%;">
           <div style="width:72px;height:72px;background:var(--accent-glow);color:var(--accent);border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 20px;">
             <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
           </div>
           <h2 style="font-size:22px; color:var(--text); margin-bottom:12px;">Modul pausiert</h2>
-          <p class="text-body text-muted" style="margin-bottom:28px;">Aktuell ist kein fester Schuppen aktiv. Das Modul bleibt im Stand-by und alle Daten bleiben erhalten.</p>
-          <button class="btn btn-primary w-full" onclick="currentTab='crew'; renderApp(''); setTimeout(()=>document.getElementById('sys-settings').scrollIntoView({behavior:'smooth'}), 300);">In Crew & System aktivieren</button>
+          <p class="text-body text-muted" style="margin-bottom:28px;">Aktuell ist kein fester Schuppen aktiv. Das Modul bleibt im Stand-by.</p>
+          ${innerBtn}
         </div>
       `;
       pauseOverlay.className = 'active';
@@ -369,50 +399,50 @@ function renderApp(direction = 'fade-slide-right') {
       pauseOverlay.innerHTML = '';
     }
   }
-
-  saveState();
 }
 
 function renderDashboard() {
-  const isOp = state.schuppenStatus === 'OPEN', isW = state.schuppenStatus === 'WORK';
+  const hs = live.hubStatus.state || 'closed';
+  const isOp = hs === 'open', isW = hs === 'work';
   const c = isOp ? 'ok' : isW ? 'warn' : 'muted';
   const statText = isOp ? 'OFFEN' : isW ? 'AM SCHRAUBEN' : 'ZU';
 
+  const presentUsers = live.users.filter(u => u.presenceStatus === 'here' || u.presenceStatus === 'omw');
   let avatars = '';
-  if (state.presence && state.presence.length > 0) {
-    avatars = '<div style="display:flex; margin-left:12px;">' + state.presence.map(p =>
-      `<div title="${p.name} (${p.status})" style="width:40px;height:40px;border-radius:50%;background:var(--${p.status==='here'?'accent':'warn'});display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:700; border:2.5px solid var(--surface); margin-left:-12px; box-shadow:0 2px 8px rgba(0,0,0,0.15);">${p.name.substring(0,2).toUpperCase()}</div>`
+  if (presentUsers.length > 0) {
+    avatars = '<div style="display:flex; margin-left:12px;">' + presentUsers.map(p =>
+      `<div title="${p.name} (${p.presenceStatus})" style="width:40px;height:40px;border-radius:50%;background:${p.presenceStatus==='here'?'var(--accent)':'var(--warn)'};display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:700; border:2.5px solid var(--surface); margin-left:-12px; box-shadow:0 2px 8px rgba(0,0,0,0.15);">${p.name.substring(0,2).toUpperCase()}</div>`
     ).join('') + '</div>';
   } else {
     avatars = '<span class="text-small" style="margin-left:12px;">Keiner da...</span>';
   }
 
-  // Sicherer Poll-Zugriff (Tab 1 Crash Fix)
-  const poll = state.polls && state.polls.length > 0 ? state.polls[0] : null;
-  const totalVotes = poll ? poll.opts.reduce((a,b)=>a+b.v,0) : 0;
+  const poll = live.polls && live.polls.length > 0 ? live.polls[0] : null;
+  let totalVotes = 0;
+  if(poll && poll.votes) {
+      totalVotes = Object.keys(poll.votes).length;
+  }
+  const myAvatar = live.currentUser.avatarDataUrl ? `<img src="${live.currentUser.avatarDataUrl}" style="width:100%;height:100%;object-fit:cover;">` : live.currentUser.name.substring(0,2).toUpperCase();
 
   return `
     <header class="flex justify-between items-center mb-6">
       <h1 class="header-title">SCHUPPEN</h1>
       <div data-action="edit-profile" style="width:44px;height:44px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;box-shadow:0 4px 12px var(--accent-glow);cursor:pointer;position:relative;overflow:hidden;">
-        ${state.user?.avatar ? `<img src="${state.user.avatar}" style="width:100%;height:100%;object-fit:cover;">` : (state.user ? state.user.name.substring(0,2).toUpperCase() : 'ME')}
+        ${myAvatar}
         <div style="position:absolute;bottom:0;right:0;width:12px;height:12px;background:#fff;border-radius:50%;display:flex;align-items:center;justify-content:center;"><svg width="8" viewBox="0 0 24 24" fill="var(--accent)"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></div>
       </div>
     </header>
 
     <div class="card" style="text-align:center; padding-top:40px; padding-bottom:30px; position:relative; overflow:hidden;">
       <div style="position:absolute; top:50%; left:50%; width:180px; height:180px; background:var(--${c}); border-radius:50%; transform:translate(-50%, -50%); filter:blur(60px); opacity:${isOp||isW?0.15:0}; transition:opacity 0.5s; z-index:0;"></div>
-
       <div style="position:relative; z-index:1;">
         <h2 style="font-size: 36px; color: var(--${c}); letter-spacing: 2px;">${statText}</h2>
-        <div class="text-small" style="margin-top:6px; margin-bottom: 24px;">Seit ${timeAgo(state.statusTime)} von ${state.statusAuthor || 'Crew'}</div>
-
+        <div class="text-small" style="margin-top:6px; margin-bottom: 24px;">Seit ${timeAgo(live.hubStatus.updatedAt)} von ${live.hubStatus.updatedBy || 'Crew'}</div>
         <div style="display:flex; background:var(--surface-elevated); border:1px solid var(--border); border-radius:16px; padding:6px; gap:6px; margin-bottom:26px;">
-          <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${isOp?'background:var(--ok); color:#fff; box-shadow:0 4px 12px rgba(34,197,94,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('OPEN')">OFFEN</button>
-          <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${isW?'background:var(--warn); color:#fff; box-shadow:0 4px 12px rgba(245,158,11,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('WORK')">SCHRAUBEN</button>
-          <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${!isOp&&!isW?'background:var(--danger); color:#fff; box-shadow:0 4px 12px rgba(239,68,68,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('CLOSE')">ZU</button>
+          <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${isOp?'background:var(--ok); color:#fff; box-shadow:0 4px 12px rgba(34,197,94,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('open')">OFFEN</button>
+          <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${isW?'background:var(--warn); color:#fff; box-shadow:0 4px 12px rgba(245,158,11,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('work')">SCHRAUBEN</button>
+          <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${!isOp&&!isW?'background:var(--danger); color:#fff; box-shadow:0 4px 12px rgba(239,68,68,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('closed')">ZU</button>
         </div>
-
         <button data-action="open-wa-composer" class="btn btn-whatsapp w-full flex items-center justify-center gap-2">
           <svg width="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
           In WhatsApp posten
@@ -422,13 +452,11 @@ function renderDashboard() {
 
     <div class="section-title">Anwesenheit</div>
     <div class="card" style="padding:16px;">
-      <div style="display:flex; align-items:center; margin-bottom:20px;">
-        ${avatars}
-      </div>
+      <div style="display:flex; align-items:center; margin-bottom:20px;">${avatars}</div>
       <div style="display:flex; gap:10px;">
-        <button data-action="checkin" data-payload="here" class="btn btn-secondary" style="font-size:14px; padding:10px;">Bin da</button>
-        <button data-action="checkin" data-payload="coming" class="btn btn-secondary" style="font-size:14px; padding:10px;">Komme</button>
-        <button data-action="checkin" data-payload="out" class="btn btn-secondary" style="font-size:14px; padding:10px;">Raus</button>
+        <button onclick="updatePresence('here')" class="btn btn-secondary" style="font-size:14px; padding:10px; ${live.currentUser.presenceStatus==='here'?'background:var(--surface-elevated); border-color:var(--accent); color:var(--accent);':''}">Bin da</button>
+        <button onclick="updatePresence('omw')" class="btn btn-secondary" style="font-size:14px; padding:10px; ${live.currentUser.presenceStatus==='omw'?'background:var(--surface-elevated); border-color:var(--warn); color:var(--warn);':''}">Komme</button>
+        <button onclick="updatePresence('out')" class="btn btn-secondary" style="font-size:14px; padding:10px; ${live.currentUser.presenceStatus==='out'?'background:var(--surface-elevated); border-color:var(--text-muted); color:var(--text-muted);':''}">Raus</button>
       </div>
     </div>
 
@@ -437,19 +465,21 @@ function renderDashboard() {
       ${poll ? `
         <h3 style="font-size:16px; margin-bottom:12px;">${poll.q}</h3>
         <div style="display:flex; flex-direction:column; gap:12px;">
-          ${poll.opts.map((o, idx) => `
-            <div data-action="vote" data-payload="${idx}" style="position:relative; background:var(--surface-elevated); border:1px solid var(--border); padding:16px; border-radius:14px; overflow:hidden; cursor:pointer;">
-              <div style="position:absolute; top:0; left:0; bottom:0; width:${totalVotes? (o.v/totalVotes*100):0}%; background:var(--accent-glow); transition:width 0.4s ease;"></div>
+          ${poll.opts.map((o, idx) => {
+            let optVotes = 0;
+            if(poll.votes) Object.values(poll.votes).forEach(v => { if(v===idx) optVotes++; });
+            return `
+            <div onclick="votePoll('${poll.id}', ${idx})" style="position:relative; background:var(--surface-elevated); border:1px solid var(--border); padding:16px; border-radius:14px; overflow:hidden; cursor:pointer;">
+              <div style="position:absolute; top:0; left:0; bottom:0; width:${totalVotes? (optVotes/totalVotes*100):0}%; background:var(--accent-glow); transition:width 0.4s ease;"></div>
               <div style="position:relative; z-index:1; display:flex; justify-content:space-between; font-weight:700; font-size:15px;">
-                <span>${o.t}</span><span style="color:var(--accent);">${o.v}</span>
+                <span>${o}</span><span style="color:var(--accent);">${optVotes}</span>
               </div>
-            </div>
-          `).join('')}
+            </div>`;
+          }).join('')}
         </div>
       ` : `
         <div style="text-align:center; padding:10px 0;">
           <div class="text-small" style="margin-bottom:16px;">Aktuell läuft keine Umfrage</div>
-          <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Neue Umfrage starten</button>
         </div>
       `}
     </div>`;
@@ -458,21 +488,26 @@ function renderDashboard() {
 function renderGarage() {
   return `
     <header class="flex justify-between items-center mb-4"><h1 class="header-title">FUHRPARK</h1></header>
-
     <div class="segmented">
       <button onclick="changeSubTab('garage', 'cars')" class="${subTabGarage==='cars'?'active':''}">Autos</button>
       <button onclick="changeSubTab('garage', 'tools')" class="${subTabGarage==='tools'?'active':''}">Tools</button>
     </div>
-
     ${subTabGarage === 'cars' ? `
       <div>
-        ${state.vehicles.length === 0 ? `
+        ${live.vehicles.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px;">
             <div class="text-small" style="margin-bottom:16px;">Keine Fahrzeuge hinterlegt</div>
-            <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Erstes Auto anlegen</button>
           </div>
-        ` : state.vehicles.map(v => {
-          const t = getTuevStatus(v.tuev);
+        ` : live.vehicles.map(v => {
+          let tc='ok', tt='OK';
+          if(v.tuev){
+             const parts = v.tuev.split('/');
+             if(parts.length === 2) {
+               const diff = (new Date(parseInt(parts[1]), parseInt(parts[0])-1, 1).getTime() - Date.now()) / 86400000;
+               if(diff < 0) { tc='danger'; tt='Abgelaufen'; }
+               else if(diff < 60) { tc='warn'; tt='Bald fällig'; }
+             }
+          }
           return `
           <div class="card" style="padding:22px;">
             <div class="flex justify-between items-start mb-1">
@@ -480,7 +515,6 @@ function renderGarage() {
               <span class="pill ${v.status==='Läuft'?'ok':v.status==='Baustelle'?'danger':'warn'}">${v.status}</span>
             </div>
             <div class="text-small mb-4">${v.owner} • Bj. ${v.year} ${v.plate ? `• <span style="border:1px solid var(--border); padding:2px 6px; border-radius:4px; font-family:monospace; background:#fff; color:#000;">${v.plate}</span>` : ''}</div>
-
             <div style="display:flex; background:var(--surface-elevated); border-radius:14px; padding:12px; gap:8px;">
               <div style="flex:1; text-align:center; border-right:1px solid var(--border);">
                 <div class="text-small">PS</div><div style="font-weight:700; font-size:16px;">${v.ps}</div>
@@ -489,10 +523,9 @@ function renderGarage() {
                 <div class="text-small">KM</div><div style="font-weight:700; font-size:16px;">${(v.mileage/1000).toFixed(0)}k</div>
               </div>
               <div style="flex:1; text-align:center;">
-                <div class="text-small">TÜV</div><div style="font-weight:700; font-size:16px; color:var(--${t.c});">${v.tuev}</div>
+                <div class="text-small">TÜV</div><div style="font-weight:700; font-size:16px; color:var(--${tc});">${v.tuev||tt}</div>
               </div>
             </div>
-            <button class="btn btn-secondary w-full" style="margin-top:6px;">Tagebuch öffnen</button>
           </div>
         `}).join('')}
       </div>
@@ -501,21 +534,15 @@ function renderGarage() {
         <button data-action="open-timer" class="card" style="flex-direction:row; align-items:center; padding:18px;">
           <div style="width:52px;height:52px;background:var(--accent-glow);color:var(--accent);border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:24px;">⏱️</div>
           <div style="text-align:left; flex:1; margin-left:16px;">
-            <div class="card-title">GPS Sprint Timer</div>
-            <div class="text-small">0-100 & 80-120 Durchzug</div>
+            <div class="card-title">GPS Sprint Timer</div><div class="text-small">0-100 & 80-120 Durchzug</div>
           </div>
-          <svg width="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
         </button>
-
         <button data-action="open-fuel" class="card" style="flex-direction:row; align-items:center; padding:18px;">
           <div style="width:52px;height:52px;background:var(--surface-elevated);border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:24px;">⛽</div>
           <div style="text-align:left; flex:1; margin-left:16px;">
-            <div class="card-title">Spritkosten-Teiler</div>
-            <div class="text-small">Kosten fair aufteilen</div>
+            <div class="card-title">Spritkosten-Teiler</div><div class="text-small">Kosten fair aufteilen</div>
           </div>
-          <svg width="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
         </button>
-
         <div class="section-title">OBD2-Fehlercodes</div>
         <div class="card" style="padding:16px;">
           <input type="text" placeholder="Suche (z.B. P0171)..." oninput="obdFilter=this.value.toLowerCase(); renderApp('');" value="${obdFilter}" style="margin-bottom:16px;">
@@ -535,22 +562,22 @@ function renderGarage() {
 }
 
 function renderFridge() {
-  const en = state.settings.shedModuleEnabled;
+  const en = live.adminSettings.shedModuleEnabled;
+  const balance = live.cashEntries.filter(c => c.createdByUid === live.currentUser.id).reduce((acc, c) => acc + c.amount, 0);
   return `
     <div style="position:relative; width:100%; height:100%;">
       <div style="filter:${en ? 'none' : 'grayscale(1)'}; opacity:${en ? '1' : '0.25'}; pointer-events:${en ? 'auto' : 'none'}; user-select:${en ? 'auto' : 'none'};">
         <header class="flex justify-between items-center mb-6"><h1 class="header-title">KÜHLSCHRANK</h1></header>
         <div class="card" style="background: linear-gradient(135deg, var(--surface), var(--surface-elevated)); padding:24px;">
           <div class="text-small" style="font-weight:700; margin-bottom:4px;">DEIN DECKEL</div>
-          <div class="text-number" style="font-size:42px; color: ${state.balance < 0 ? 'var(--danger)' : 'var(--ok)'}">${state.balance.toFixed(2).replace('.',',')} €</div>
+          <div class="text-number" style="font-size:42px; color: ${balance < 0 ? 'var(--danger)' : 'var(--ok)'}">${balance.toFixed(2).replace('.',',')} €</div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom: 24px;">
-          ${(!state.drinks || state.drinks.length === 0) ? `
+          ${live.fridgeItems.length === 0 ? `
             <div style="grid-column: 1 / -1; text-align:center; padding:32px 20px;" class="card">
               <div class="text-small" style="margin-bottom:16px;">Kühlschrank ist leer</div>
-              <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Getränk anlegen</button>
             </div>
-          ` : state.drinks.map(d => `
+          ` : live.fridgeItems.map(d => `
             <div class="card" style="align-items:center; padding:16px;">
               ${d.stock <= d.min ? '<div class="pill danger" style="position:absolute; top:-10px; right:-10px;">LEER!</div>' : ''}
               <div style="width:70px; height:100px; background:var(--surface-elevated); border-radius:12px; position:relative; overflow:hidden; margin-bottom:14px; display:flex; align-items:flex-end; justify-content:center;">
@@ -560,8 +587,8 @@ function renderFridge() {
               <div style="font-weight:700; font-size:15px;">${d.name}</div>
               <div class="text-small mb-4">${d.price.toFixed(2)} €</div>
               <div class="flex gap-2 w-full">
-                <button data-action="drink" data-payload="${d.id}|-1" class="btn btn-secondary" style="padding:0; font-size:24px;">-</button>
-                <button data-action="drink" data-payload="${d.id}|1" class="btn" style="background:var(--accent-glow); color:var(--accent); padding:0; font-size:24px;">+</button>
+                <button onclick="buyDrink('${d.id}', ${d.price}, -1)" class="btn btn-secondary" style="padding:0; font-size:24px;">-</button>
+                <button onclick="buyDrink('${d.id}', ${d.price}, 1)" class="btn" style="background:var(--accent-glow); color:var(--accent); padding:0; font-size:24px;">+</button>
               </div>
             </div>
           `).join('')}
@@ -578,65 +605,54 @@ function renderSound() {
       <button onclick="changeSubTab('spots', 'spots')" class="${subTabSpots==='spots'?'active':''}">Treffpunkte</button>
       <button onclick="changeSubTab('spots', 'music')" class="${subTabSpots==='music'?'active':''}">Auto-Mucke</button>
     </div>
-
     ${subTabSpots === 'spots' ? `
       <div class="scroll-x-chips">
         ${cats.map(c => `<button onclick="spotsFilter='${c}'; renderApp('');" class="chip ${spotsFilter===c?'active':''}">${c}</button>`).join('')}
       </div>
       <div class="spot-list">
-        ${(!state.spots || state.spots.length === 0) ? `
+        ${live.spots.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px;">
             <div class="text-small" style="margin-bottom:16px;">Keine Treffpunkte gespeichert</div>
-            <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Neuen Spot anlegen</button>
           </div>
-        ` : state.spots.filter(s => spotsFilter==='Alle' || s.cat === spotsFilter).map(s => `
+        ` : live.spots.filter(s => spotsFilter==='Alle' || s.cat === spotsFilter).map(s => `
           <div class="card spot-card">
             <div class="spot-header">
-              <h3 class="card-title" style="text-transform: none; letter-spacing: normal;">${s.name}</h3>
-              <span class="pill">${s.cat}</span>
+              <h3 class="card-title" style="text-transform: none; letter-spacing: normal;">${s.name}</h3><span class="pill">${s.cat}</span>
             </div>
             <div class="spot-address">📍 ${s.address}</div>
             <div class="spot-note">"${s.note}"</div>
             <div class="spot-actions">
-              <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address || s.name)}" target="_blank" class="spot-btn btn-spot-navi">
-                <svg width="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg> Navi
-              </a>
-              <button data-action="share-spot" data-payload="${s.id}" class="spot-btn btn-spot-share">
-                <svg width="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> Treffpunkt
-              </button>
+              <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address || s.name)}" target="_blank" class="spot-btn btn-spot-navi">Navi</a>
+              <button onclick="shareSpot('${s.id}')" class="spot-btn btn-spot-share">Treffpunkt</button>
             </div>
           </div>
         `).join('')}
-        ${(state.spots && state.spots.length > 0) ? `<button class="btn btn-secondary w-full" style="border-style:dashed; margin: 6px 0 16px 0; min-height: 48px;">+ Neuer Spot</button>` : ''}
       </div>
     ` : `
       <div>
         <div class="section-title">CREW PLAYLISTS</div>
-        ${(!state.playlists || state.playlists.length === 0) ? `
+        ${live.playlists.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px; margin-bottom:16px;">
             <div class="text-small" style="margin-bottom:16px;">Keine Playlists hinterlegt</div>
-            <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Playlist hinzufügen</button>
           </div>
-        ` : state.playlists.map(p => `
+        ` : live.playlists.map(p => `
           <a href="${p.url}" target="_blank" class="card" style="flex-direction:row; align-items:center; padding:18px; text-decoration:none;">
             <div style="width:52px;height:52px;background:rgba(29, 185, 84, 0.1);color:#1DB954;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:24px;">🎵</div>
             <div style="flex:1; margin-left:16px;">
               <div class="card-title" style="color:var(--text);">${p.name}</div>
               <div class="text-small" style="color:#1DB954; font-weight:600;">Spotify</div>
             </div>
-            <svg width="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
           </a>
         `).join('')}
         <div class="section-title">TRACK WUNSCHLISTE</div>
-        ${(!state.tracks || state.tracks.length === 0) ? `
+        ${live.songRequests.length === 0 ? `
           <div class="card" style="align-items:center; padding:32px 20px; margin-bottom:16px;">
             <div class="text-small" style="margin-bottom:16px;">Keine Songwünsche</div>
-            <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Track vorschlagen</button>
           </div>
-        ` : state.tracks.map(t => `
+        ` : live.songRequests.map(t => `
           <div class="card card-row" style="padding:16px;">
             <div class="text-body" style="font-weight:600;">${t.name}</div>
-            <button class="btn btn-secondary" style="flex:none; padding:8px 16px; min-height:0; color:var(--accent);">▲ ${t.votes}</button>
+            <button onclick="voteSong('${t.id}')" class="btn btn-secondary" style="flex:none; padding:8px 16px; min-height:0; color:var(--accent);">▲ ${t.voterUids?t.voterUids.length:0}</button>
           </div>
         `).join('')}
       </div>
@@ -645,372 +661,253 @@ function renderSound() {
 }
 
 function renderCrew() {
+  const adminBlock = isAdmin() ? `
+    <div id="sys-admin-zentrale" class="section-title" style="color:var(--warn); margin-top:24px;">🛡️ ADMIN-ZENTRALE</div>
+    <div class="card" style="padding:16px; border:1px solid var(--warn);">
+      <h3 style="font-size:14px; margin-bottom:12px; color:var(--warn);">⏳ Ausstehende Freischaltungen</h3>
+      ${live.users.filter(u => u.role === 'pending').map(u => `
+        <div style="background:var(--surface-elevated); padding:12px; border-radius:12px; margin-bottom:8px;">
+          <div style="font-weight:bold; margin-bottom:4px;">${u.name} <span style="font-weight:normal; color:var(--text-muted); font-size:12px;">(${u.email})</span></div>
+          <div style="display:flex; gap:8px;">
+            <button onclick="setRole('${u.id}', 'member')" class="btn btn-primary" style="font-size:12px; padding:6px; flex:1;">Als Member</button>
+            <button onclick="setRole('${u.id}', 'admin')" class="btn btn-secondary" style="font-size:12px; padding:6px; flex:1;">Als Admin</button>
+            <button onclick="setRole('${u.id}', 'rejected')" class="btn btn-secondary" style="font-size:12px; padding:6px; color:var(--danger);">Ablehnen</button>
+          </div>
+        </div>
+      `).join('')}
+      ${live.users.filter(u => u.role === 'pending').length === 0 ? '<div class="text-small">Keine neuen Anfragen</div>' : ''}
+
+      <h3 style="font-size:14px; margin-top:24px; margin-bottom:12px; color:var(--warn);">⚙️ Globales Modul</h3>
+      <div class="flex justify-between items-center" style="background:var(--surface-elevated); padding:12px; border-radius:12px; margin-bottom:24px;">
+        <span class="text-body" style="font-weight:600;">Kühlschrank & Kasse aktivieren</span>
+        <label style="position:relative; display:inline-block; width:54px; height:30px;">
+          <input type="checkbox" onchange="toggleShedModule(this.checked)" ${live.adminSettings.shedModuleEnabled ? 'checked' : ''} style="opacity:0; width:0; height:0;">
+          <span style="position:absolute; cursor:pointer; top:0; left:0; right:0; bottom:0; background-color:${live.adminSettings.shedModuleEnabled?'var(--ok)':'var(--border)'}; transition:.3s; border-radius:30px;">
+            <span style="position:absolute; height:24px; width:24px; left:3px; bottom:3px; background-color:white; transition:.3s; border-radius:50%; transform:translateX(${live.adminSettings.shedModuleEnabled?'24px':'0'}); box-shadow:0 2px 4px rgba(0,0,0,0.2);"></span>
+          </span>
+        </label>
+      </div>
+
+      <h3 style="font-size:14px; margin-bottom:12px; color:var(--warn);">👥 Aktive Accounts</h3>
+      ${live.users.filter(u => u.role === 'member' || u.role === 'admin').map(u => `
+        <div style="background:var(--surface-elevated); padding:12px; border-radius:12px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
+          <div><div style="font-weight:bold;">${u.name} <span class="pill ${u.role==='admin'?'warn':'ok'}">${u.role}</span></div></div>
+          ${u.id !== live.currentUser.id ? `
+            <div style="display:flex; gap:6px;">
+              ${u.role === 'member' ? `<button onclick="setRole('${u.id}', 'admin')" class="btn btn-secondary" style="font-size:11px; padding:4px;">Befördern</button>` : `<button onclick="setRole('${u.id}', 'member')" class="btn btn-secondary" style="font-size:11px; padding:4px;">Herabstufen</button>`}
+              <button onclick="setRole('${u.id}', 'rejected')" class="btn btn-secondary" style="font-size:11px; padding:4px; color:var(--danger);">Sperren</button>
+            </div>
+          ` : '<div class="text-small">(Du)</div>'}
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
   return `
     <header class="flex justify-between items-center mb-6"><h1 class="header-title">CREW & SYSTEM</h1></header>
 
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <div class="section-title" style="margin:0;">UNSERE GRUPPEN</div>
-      <button data-action="edit-links" class="text-accent text-small font-bold" style="padding:4px;">Bearbeiten</button>
+      ${isAdmin() ? `<button onclick="editLinks()" class="text-accent text-small font-bold" style="padding:4px;">Bearbeiten</button>` : ''}
     </div>
-
     <div class="groups-grid">
-      <a href="${state.links.whatsapp}" target="_blank" class="group-tile whatsapp-tile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-        <span>WhatsApp</span>
-      </a>
-      <a href="${state.links.instagram}" target="_blank" class="group-tile instagram-tile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
-        <span>Instagram</span>
-      </a>
-      <a href="${state.links.snapchat}" target="_blank" class="group-tile snapchat-tile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2"/><path d="M21 8.5A2.5 2.5 0 0 0 18.5 6H5.5A2.5 2.5 0 0 0 3 8.5v7.76"/></svg>
-        <span>Snapchat</span>
-      </a>
+      <a href="${live.adminSettings.groupLinks.whatsapp}" target="_blank" class="group-tile whatsapp-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>WhatsApp</span></a>
+      <a href="${live.adminSettings.groupLinks.instagram}" target="_blank" class="group-tile instagram-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg><span>Instagram</span></a>
+      <a href="${live.adminSettings.groupLinks.snapchat}" target="_blank" class="group-tile snapchat-tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2"/><path d="M21 8.5A2.5 2.5 0 0 0 18.5 6H5.5A2.5 2.5 0 0 0 3 8.5v7.76"/></svg><span>Snapchat</span></a>
     </div>
 
     <div class="section-title">KOFFERRAUM-HELFER</div>
     <div class="card" style="padding:20px;">
       <button onclick="window.AndroidBridge?window.AndroidBridge.shareText('🚨 Liegengeblieben! Brauche kurz Hilfe/Werkzeug aus dem Kofferraum-Helfer!'):window.open('https://wa.me/?text='+encodeURIComponent('🚨 Liegengeblieben! Brauche kurz Hilfe/Werkzeug aus dem Kofferraum-Helfer!'),'_blank')" class="btn" style="background:rgba(239, 68, 68, 0.1); color:var(--danger); border:1px solid rgba(239, 68, 68, 0.3); margin-bottom:16px; height:50px;">🚨 Pannen-Hilferuf an WhatsApp</button>
       <div style="display:flex; flex-direction:column; gap:10px;">
-        ${(!state.trunkHelper || state.trunkHelper.length === 0) ? `
-          <div style="text-align:center; padding:10px;">
-            <div class="text-small" style="margin-bottom:12px;">Kein Werkzeug registriert</div>
-            <button class="btn btn-secondary w-full" style="border-style:dashed; min-height:40px; padding:6px;">+ Eintragen</button>
-          </div>
-        ` : state.trunkHelper.map(h => `
-          <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-elevated); padding:12px 16px; border-radius:12px;">
-            <span class="text-body" style="font-weight:600;">${h.item}</span><span class="text-small">bei ${h.owner}</span>
-          </div>
-        `).join('')}
+        ${live.trunkGear.length === 0 ? `<div style="text-align:center; padding:10px;"><div class="text-small">Kein Werkzeug registriert</div></div>`
+          : live.trunkGear.map(h => `<div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-elevated); padding:12px 16px; border-radius:12px;"><span class="text-body" style="font-weight:600;">${h.item}</span><span class="text-small">bei ${h.owner}</span></div>`).join('')}
       </div>
     </div>
 
     <div class="section-title">ZITATE & LEGENDEN</div>
     <div style="display:flex; flex-direction:column;">
-        ${(!state.quotes || state.quotes.length === 0) ? `
-          <div class="card" style="align-items:center; padding:32px 20px;">
-            <div class="text-small" style="margin-bottom:16px;">Noch keine Zitate vorhanden</div>
-            <button class="btn btn-secondary w-full" style="border-style:dashed;">+ Spruch hinzufügen</button>
-          </div>
-        ` : state.quotes.map(q => `
+        ${live.quotes.length === 0 ? `<div class="card" style="align-items:center; padding:32px 20px;"><div class="text-small">Noch keine Zitate vorhanden</div></div>`
+          : live.quotes.map(q => `
           <div class="card" style="border-left: 4px solid var(--accent); padding:20px;">
             <div class="text-body" style="font-style:italic; margin-bottom:10px;">"${q.text}"</div>
-            <div class="flex justify-between items-center">
-              <div class="text-small">- ${q.author}, ${q.date}</div>
-              <button class="btn btn-secondary" style="padding:8px; min-height:0; flex:none; border-radius:10px;">
-                <svg width="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-              </button>
-            </div>
-          </div>
-        `).join('')}
+            <div class="flex justify-between items-center"><div class="text-small">- ${q.author}, ${q.date}</div></div>
+          </div>`).join('')}
     </div>
+
+    ${adminBlock}
 
     <div class="section-title">SYSTEM</div>
     <div id="sys-settings" class="card" style="padding:0; overflow:hidden;">
       <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
         <span class="text-body" style="font-weight:600;">Design-Modus</span>
-        <select data-action="change-theme" style="width:auto; min-height:36px; padding:6px 32px 6px 12px; background:var(--surface-elevated); border:none; text-align:right;">
-          <option value="system" ${state.theme==='system'?'selected':''}>System</option>
-          <option value="dark" ${state.theme==='dark'?'selected':''}>Nachtschicht</option>
-          <option value="light" ${state.theme==='light'?'selected':''}>Tageslicht</option>
+        <select onchange="localState.theme = this.value; saveLocalState(); applyTheme();" style="width:auto; min-height:36px; padding:6px 32px 6px 12px; background:var(--surface-elevated); border:none; text-align:right;">
+          <option value="system" ${localState.theme==='system'?'selected':''}>System</option>
+          <option value="dark" ${localState.theme==='dark'?'selected':''}>Nachtschicht</option>
+          <option value="light" ${localState.theme==='light'?'selected':''}>Tageslicht</option>
         </select>
-      </div>
-      <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
-        <span class="text-body" style="font-weight:600;">Schuppen-Modul (Kühlschrank)</span>
-        <label style="position:relative; display:inline-block; width:54px; height:30px;">
-          <input type="checkbox" data-action="toggle-shed" ${state.settings.shedModuleEnabled ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-          <span style="position:absolute; cursor:pointer; top:0; left:0; right:0; bottom:0; background-color:${state.settings.shedModuleEnabled?'var(--ok)':'var(--border)'}; transition:.3s; border-radius:30px;">
-            <span style="position:absolute; height:24px; width:24px; left:3px; bottom:3px; background-color:white; transition:.3s; border-radius:50%; transform:translateX(${state.settings.shedModuleEnabled?'24px':'0'}); box-shadow:0 2px 4px rgba(0,0,0,0.2);"></span>
-          </span>
-        </label>
       </div>
       <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
         <span class="text-body" style="font-weight:600;">Haptik (Vibration)</span>
         <label style="position:relative; display:inline-block; width:54px; height:30px;">
-          <input type="checkbox" data-action="toggle-haptics" ${state.settings.hapticsEnabled ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-          <span style="position:absolute; cursor:pointer; top:0; left:0; right:0; bottom:0; background-color:${state.settings.hapticsEnabled?'var(--accent)':'var(--border)'}; transition:.3s; border-radius:30px;">
-            <span style="position:absolute; height:24px; width:24px; left:3px; bottom:3px; background-color:white; transition:.3s; border-radius:50%; transform:translateX(${state.settings.hapticsEnabled?'24px':'0'}); box-shadow:0 2px 4px rgba(0,0,0,0.2);"></span>
+          <input type="checkbox" onchange="localState.hapticsEnabled = this.checked; saveLocalState(); vibrate(10);" ${localState.hapticsEnabled ? 'checked' : ''} style="opacity:0; width:0; height:0;">
+          <span style="position:absolute; cursor:pointer; top:0; left:0; right:0; bottom:0; background-color:${localState.hapticsEnabled?'var(--accent)':'var(--border)'}; transition:.3s; border-radius:30px;">
+            <span style="position:absolute; height:24px; width:24px; left:3px; bottom:3px; background-color:white; transition:.3s; border-radius:50%; transform:translateX(${localState.hapticsEnabled?'24px':'0'}); box-shadow:0 2px 4px rgba(0,0,0,0.2);"></span>
           </span>
         </label>
       </div>
-      <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border); color:var(--danger); font-weight:600; cursor:pointer;" onclick="logoutFirebase()">
-        Cloud-Abmelden (Firebase)
-      </div>
-      <div class="flex justify-between items-center" style="padding:18px 20px; color:var(--danger); font-weight:600; cursor:pointer;" data-action="reset">
-        Alle lokalen Daten löschen (Werkszustand)
+      <div class="flex justify-between items-center" style="padding:18px 20px; color:var(--danger); font-weight:600; cursor:pointer;" onclick="logoutFirebase()">
+        Abmelden (Firebase)
       </div>
     </div>
-
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.1 – Premium Auth</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.3 – Approval & Live Sync</span>
     </div>`;
 }
 
-window.changeSubTab = function(t, st) {
+// Action Helpers
+window.changeSubTab = function(t, st) { vibrate(10); if(t === 'garage') subTabGarage = st; if(t === 'spots') subTabSpots = st; renderApp(''); };
+
+window.updatePresence = async function(status) {
   vibrate(10);
-  if(t === 'garage') subTabGarage = st;
-  if(t === 'spots') subTabSpots = st;
-  renderApp('');
+  try {
+    await db.collection('users').doc(live.currentUser.id).update({ presenceStatus: status, updatedAt: Date.now() });
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
 
-window.setSchuppenStatus = function(s) {
+window.setSchuppenStatus = async function(s) {
   vibrate(20);
-  state.schuppenStatus = s;
-  state.statusAuthor = state.user ? state.user.name : 'Unbekannt';
-  state.statusTime = Date.now();
-  renderApp('');
+  try {
+    await db.collection('config').doc('hubStatus').set({ state: s, updatedBy: live.currentUser.name, updatedByUid: live.currentUser.id, updatedAt: Date.now() });
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
 
+window.buyDrink = async function(id, price, qty) {
+  vibrate(qty>0?10:20);
+  try {
+    const drink = live.fridgeItems.find(d => d.id === id);
+    if(!drink || (qty < 0 && drink.stock <= 0)) return;
+    await db.collection('fridgeItems').doc(id).update({ stock: Math.max(0, drink.stock + qty), updatedAt: Date.now() });
+    if(qty < 0) {
+      await fireAdd('cashEntries', { amount: -Math.abs(price), type: 'drink', itemName: drink.name });
+    }
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+};
+
+window.votePoll = async function(pollId, optIdx) {
+  vibrate(10);
+  try {
+    await db.collection('polls').doc(pollId).set({ [`votes.${live.currentUser.id}`]: optIdx }, {merge: true});
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+};
+
+window.voteSong = async function(songId) {
+  vibrate(10);
+  try {
+    const s = live.songRequests.find(x=>x.id===songId);
+    let uids = s.voterUids || [];
+    if(uids.includes(live.currentUser.id)) uids = uids.filter(u=>u!==live.currentUser.id);
+    else uids.push(live.currentUser.id);
+    await db.collection('songRequests').doc(songId).update({ voterUids: uids, updatedAt: Date.now() });
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+};
+
+window.setRole = async function(uid, role) {
+  try {
+    await db.collection('users').doc(uid).update({ role: role, updatedAt: Date.now() });
+    showToast('Rolle aktualisiert!', 'ok');
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+};
+
+window.toggleShedModule = async function(enabled) {
+  try {
+    await db.collection('config').doc('adminSettings').update({ shedModuleEnabled: enabled, updatedAt: Date.now() });
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+};
+
+// Bottom Nav
 document.body.addEventListener('click', e => {
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
   const a = btn.dataset.action, p = btn.dataset.payload;
-
   if (a === 'nav') {
     if(p === currentTab) return;
     vibrate(10);
     const i1 = tabs.indexOf(currentTab), i2 = tabs.indexOf(p);
     currentTab = p; renderApp(i1 < i2 ? 'fade-slide-left' : 'fade-slide-right');
-  }
-  else if (a === 'checkin') {
-    vibrate(10);
-    if (!state.user) return;
-    const name = state.user.name;
-    state.presence = state.presence.filter(x => x.name !== name);
-    if (p !== 'out') state.presence.push({ name, status: p });
-    renderApp('');
-  }
-  else if (a === 'vote') {
-    vibrate(10);
-    if(state.polls && state.polls[0] && state.polls[0].opts && state.polls[0].opts[parseInt(p)]) {
-        state.polls[0].opts[parseInt(p)].v++;
-        renderApp('');
-    }
-  }
-  else if (a === 'drink') {
-    if(!state.settings.shedModuleEnabled) return;
-    const [id, d] = p.split('|');
-    const v = parseInt(d);
-    const dr = state.drinks.find(x => x.id === id);
-    if(dr) {
-      vibrate(v>0?10:20);
-      if(v<0 && dr.stock>0) state.balance -= dr.price;
-      dr.stock = Math.max(0, dr.stock + v);
-      renderApp('');
-    }
-  }
-  else if (a === 'reset') {
-    if(confirm('Alle lokalen Daten komplett löschen und auf Werkszustand zurücksetzen? Dies kann nicht rückgängig gemacht werden.')) {
-        state = {...defaultData};
-        saveState();
-        renderApp('');
-    }
-  }
-  else if (a === 'open-wa-composer') {
-    openSheet(`
-      <h2 style="margin-bottom:24px;">WhatsApp Post</h2>
-
+  } else if (a === 'open-timer') {
+    openSheet(`<h2 style="text-align:center; margin-bottom:24px;">SPRINT TIMER</h2><div class="segmented"><button class="active">0-50</button><button>0-100</button></div><div style="text-align:center; font-family:var(--font-display); font-size:90px; font-weight:bold; color:var(--accent); margin:20px 0;">0<span style="font-size:24px; color:var(--text);">km/h</span></div><div style="text-align:center; color:var(--text-muted); font-size:15px; margin-bottom:32px;">GPS Suche...</div><button class="btn btn-primary w-full" onclick="closeSheet()">Zurück</button>`);
+  } else if (a === 'open-fuel') {
+    openSheet(`<h2 style="text-align:center; margin-bottom:24px;">SPRIT-TEILER</h2>
+      <div style="display:flex; gap:12px; margin-bottom:16px;"><div style="flex:1;"><label class="text-small">Strecke (km)</label><input type="number" id="fuel-km" value="150" oninput="calcFuel()"></div><div style="flex:1;"><label class="text-small">L/100km</label><input type="number" id="fuel-cons" value="8.5" oninput="calcFuel()"></div></div>
+      <div style="display:flex; gap:12px; margin-bottom:30px;"><div style="flex:1;"><label class="text-small">Preis (€/L)</label><input type="number" id="fuel-p" value="1.85" step="0.01" oninput="calcFuel()"></div><div style="flex:1;"><label class="text-small">Personen</label><input type="number" id="fuel-pers" value="3" min="1" max="5" oninput="calcFuel()"></div></div>
+      <div class="card" style="flex-direction:row; justify-content:space-between; align-items:center; background:var(--surface-elevated); margin-bottom:24px; padding:20px;"><div><div class="text-small">Gesamtkosten</div><div id="fuel-total" class="text-number" style="font-size:24px;">23.59 €</div></div><div style="text-align:right;"><div class="text-small" style="color:var(--accent); font-weight:700;">Anteil pro Kopf</div><div id="fuel-head" class="text-number" style="font-size:32px; color:var(--accent);">7.86 €</div></div></div>
+      <button class="btn btn-whatsapp w-full" onclick="shareFuel()">Abrechnung senden</button>`);
+    calcFuel();
+  } else if (a === 'open-wa-composer') {
+    openSheet(`<h2 style="margin-bottom:24px;">WhatsApp Post</h2>
       <div class="text-small" style="margin-bottom:10px; font-weight:600;">AKTUELLER STATUS</div>
-      <div class="segmented">
-        <button id="wa-s-open" onclick="window.waSetS('OPEN')" class="${state.schuppenStatus==='OPEN'?'active':''}" style="color:var(--ok);">OFFEN</button>
-        <button id="wa-s-work" onclick="window.waSetS('WORK')" class="${state.schuppenStatus==='WORK'?'active':''}" style="color:var(--warn);">SCHRAUBEN</button>
-        <button id="wa-s-close" onclick="window.waSetS('CLOSE')" class="${state.schuppenStatus==='CLOSE'?'active':''}" style="color:var(--danger);">ZU</button>
-      </div>
-      <input type="hidden" id="wa-stat-sel" value="${state.schuppenStatus}">
-
-      <div class="text-small" style="margin-bottom:10px; font-weight:600;">AKTION / TEXT</div>
-      <input type="text" id="wa-act-in" placeholder="Eigene Aktion eingeben (optional)..." style="margin-bottom:14px;">
-
-      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:30px;">
-        ${['🔧 Schrauben', '🍻 Chillen & Trinken', '🏎️ Projekt', '🍕 Bestellen', '🎮 Zocken', 'Ab jetzt'].map(c => `
-          <button onclick="document.getElementById('wa-act-in').value += '${c} '" class="chip">${c}</button>
-        `).join('')}
-      </div>
-
-      <div class="flex gap-3">
-        <button class="btn btn-secondary" onclick="executeWaPost(false)">Text Kopieren</button>
-        <button class="btn btn-whatsapp" onclick="executeWaPost(true)">In WhatsApp öffnen</button>
-      </div>
-    `);
-  }
-  else if (a === 'edit-links') {
-    openSheet(`
-      <h2 style="margin-bottom:24px;">Gruppen-Links</h2>
-
-      <div style="display:flex; flex-direction:column; gap:16px; margin-bottom:30px;">
-        <div><label class="text-small" style="margin-bottom:6px; display:block;">WhatsApp-Gruppe</label><input type="text" id="link-wa" value="${state.links.whatsapp}"></div>
-        <div><label class="text-small" style="margin-bottom:6px; display:block;">Instagram</label><input type="text" id="link-ig" value="${state.links.instagram}"></div>
-        <div><label class="text-small" style="margin-bottom:6px; display:block;">Snapchat</label><input type="text" id="link-sc" value="${state.links.snapchat}"></div>
-        <div><label class="text-small" style="margin-bottom:6px; display:block;">Discord</label><input type="text" id="link-dc" value="${state.links.discord}"></div>
-      </div>
-
-      <div class="flex gap-3">
-        <button class="btn btn-secondary" onclick="restoreDefaultLinks()">Standards</button>
-        <button class="btn btn-primary" onclick="saveLinks()">Speichern</button>
-      </div>
-    `);
-  }
-  else if (a === 'edit-profile') {
-    openSheet(`
-      <h2 style="margin-bottom:24px; text-align:center;">Mein Profil</h2>
-
+      <div class="segmented"><button id="wa-s-open" onclick="window.waSetS('open')" class="${live.hubStatus.state==='open'?'active':''}" style="color:var(--ok);">OFFEN</button><button id="wa-s-work" onclick="window.waSetS('work')" class="${live.hubStatus.state==='work'?'active':''}" style="color:var(--warn);">SCHRAUBEN</button><button id="wa-s-close" onclick="window.waSetS('closed')" class="${live.hubStatus.state==='closed'?'active':''}" style="color:var(--danger);">ZU</button></div>
+      <input type="hidden" id="wa-stat-sel" value="${live.hubStatus.state}">
+      <div class="text-small" style="margin-bottom:10px; font-weight:600;">AKTION / TEXT</div><input type="text" id="wa-act-in" placeholder="Eigene Aktion eingeben (optional)..." style="margin-bottom:14px;">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:30px;">${['🔧 Schrauben', '🍻 Chillen', '🏎️ Projekt', '🍕 Bestellen', 'Ab jetzt'].map(c => `<button onclick="document.getElementById('wa-act-in').value += '${c} '" class="chip">${c}</button>`).join('')}</div>
+      <div class="flex gap-3"><button class="btn btn-secondary" onclick="executeWaPost(false)">Kopieren</button><button class="btn btn-whatsapp" onclick="executeWaPost(true)">WhatsApp</button></div>`);
+  } else if (a === 'edit-profile') {
+    openSheet(`<h2 style="margin-bottom:24px; text-align:center;">Mein Profil</h2>
       <div style="display:flex; flex-direction:column; align-items:center; margin-bottom:24px;">
         <div style="width:88px; height:88px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:28px; box-shadow:0 4px 16px var(--accent-glow); margin-bottom:16px; position:relative; overflow:hidden;" id="prof-av-preview">
-          ${state.user?.avatar ? `<img src="${state.user.avatar}" style="width:100%;height:100%;object-fit:cover;">` : (state.user ? state.user.name.substring(0,2).toUpperCase() : 'ME')}
+          ${live.currentUser.avatarDataUrl ? `<img src="${live.currentUser.avatarDataUrl}" style="width:100%;height:100%;object-fit:cover;">` : live.currentUser.name.substring(0,2).toUpperCase()}
         </div>
         <div style="display:flex; gap:12px;">
-          <label class="btn btn-secondary" style="font-size:13px; padding:8px 16px; cursor:pointer;">
-            Bild wählen
-            <input type="file" id="prof-img-upload" accept="image/*" style="display:none;" onchange="processAvatarUpload(event)">
-          </label>
-          ${state.user?.avatar ? `<button class="btn btn-secondary" style="font-size:13px; padding:8px 16px; color:var(--danger);" onclick="document.getElementById('prof-av-preview').innerHTML='${state.user.name.substring(0,2).toUpperCase()}'; window.tempAv = null;">Löschen</button>` : ''}
+          <label class="btn btn-secondary" style="font-size:13px; padding:8px 16px; cursor:pointer;">Bild wählen<input type="file" id="prof-img-upload" accept="image/*" style="display:none;" onchange="processAvatarUpload(event)"></label>
+          ${live.currentUser.avatarDataUrl ? `<button class="btn btn-secondary" style="font-size:13px; padding:8px 16px; color:var(--danger);" onclick="document.getElementById('prof-av-preview').innerHTML='${live.currentUser.name.substring(0,2).toUpperCase()}'; window.tempAv = '';">Löschen</button>` : ''}
         </div>
       </div>
-
-      <label class="text-small" style="margin-bottom:6px; display:block;">Spitzname</label>
-      <input type="text" id="prof-name" value="${state.user?.name || ''}" style="margin-bottom:16px;">
-
-      <label class="text-small" style="margin-bottom:6px; display:block;">Crew-Rolle</label>
-      <select id="prof-role" style="margin-bottom:16px;">
-        ${['Chef-Schrauber', 'Fahrer', 'Elektrik & IT', 'Sound-DJ', 'Stammgast'].map(r => `<option value="${r}" ${state.user?.role === r ? 'selected' : ''}>${r}</option>`).join('')}
-      </select>
-
-      <label class="text-small" style="margin-bottom:6px; display:block;">Mein Auto / Status</label>
-      <input type="text" id="prof-car" value="${state.user?.car || ''}" placeholder="z.B. Vectra C oder Immer am Start" style="margin-bottom:24px;">
-
-      <button class="btn btn-primary w-full" onclick="saveProfile()">Profil speichern</button>
-    `);
-    window.tempAv = state.user?.avatar || null;
-  }
-  else if (a === 'share-spot') {
-    const s = state.spots.find(x=>x.id==p);
-    if(!s) return;
-    openSheet(`
-      <h2 style="margin-bottom:24px;">Treffpunkt posten</h2>
-      <div class="card" style="padding:16px; margin-bottom:24px; background:var(--surface-elevated);">
-        <div style="font-weight:700; font-size:18px;">${s.name}</div>
-        <div class="text-small">📍 ${s.address}</div>
-      </div>
-
-      <div class="text-small" style="margin-bottom:10px; font-weight:600;">UHRZEIT</div>
-      <div class="scroll-x" style="margin-bottom:16px;">
-        <button onclick="postSpotWa('${s.name}', '${s.address}', 'Ab jetzt')" class="chip">Ab jetzt</button>
-        <button onclick="postSpotWa('${s.name}', '${s.address}', '20:00')" class="chip">20:00</button>
-        <button onclick="postSpotWa('${s.name}', '${s.address}', '21:00')" class="chip">21:00</button>
-        <button onclick="postSpotWa('${s.name}', '${s.address}', 'Spontan')" class="chip">Spontan</button>
-      </div>
-      <input type="text" id="spot-wa-time" placeholder="Oder Freitext tippen..." style="margin-bottom:24px;">
-      <button class="btn btn-whatsapp w-full" onclick="postSpotWa('${s.name}', '${s.address}', document.getElementById('spot-wa-time').value)">In WhatsApp öffnen</button>
-    `);
-  }
-  else if (a === 'open-fuel') {
-    openSheet(`
-      <h2 style="text-align:center; margin-bottom:24px;">SPRIT-TEILER</h2>
-      <div style="display:flex; gap:12px; margin-bottom:16px;">
-        <div style="flex:1;"><label class="text-small">Strecke (km)</label><input type="number" id="fuel-km" value="150" oninput="calcFuel()"></div>
-        <div style="flex:1;"><label class="text-small">L/100km</label><input type="number" id="fuel-cons" value="8.5" oninput="calcFuel()"></div>
-      </div>
-      <div style="display:flex; gap:12px; margin-bottom:30px;">
-        <div style="flex:1;"><label class="text-small">Preis (€/L)</label><input type="number" id="fuel-p" value="1.85" step="0.01" oninput="calcFuel()"></div>
-        <div style="flex:1;"><label class="text-small">Personen</label><input type="number" id="fuel-pers" value="3" min="1" max="5" oninput="calcFuel()"></div>
-      </div>
-      <div class="card" style="flex-direction:row; justify-content:space-between; align-items:center; background:var(--surface-elevated); margin-bottom:24px; padding:20px;">
-        <div><div class="text-small">Gesamtkosten</div><div id="fuel-total" class="text-number" style="font-size:24px;">23.59 €</div></div>
-        <div style="text-align:right;"><div class="text-small" style="color:var(--accent); font-weight:700;">Anteil pro Kopf</div><div id="fuel-head" class="text-number" style="font-size:32px; color:var(--accent);">7.86 €</div></div>
-      </div>
-      <button class="btn btn-whatsapp w-full" onclick="shareFuel()">Abrechnung senden</button>
-    `);
-    calcFuel();
-  }
-  else if (a === 'open-timer') {
-    openSheet(`
-      <h2 style="text-align:center; margin-bottom:24px;">SPRINT TIMER</h2>
-      <div class="segmented">
-        <button class="active">0-50</button>
-        <button>0-100</button>
-        <button>80-120</button>
-      </div>
-      <div style="text-align:center; font-family:var(--font-display); font-size:90px; font-weight:bold; color:var(--accent); margin:20px 0;">0<span style="font-size:24px; color:var(--text);">km/h</span></div>
-      <div style="text-align:center; color:var(--text-muted); font-size:15px; margin-bottom:32px;">GPS Suche...</div>
-      <button class="btn btn-primary w-full" onclick="closeSheet()">Zurück</button>
-    `);
+      <label class="text-small" style="margin-bottom:6px; display:block;">Spitzname</label><input type="text" id="prof-name" value="${live.currentUser.name}" style="margin-bottom:16px;">
+      <label class="text-small" style="margin-bottom:6px; display:block;">Crew-Rolle</label><input type="text" id="prof-role" value="${live.currentUser.crewTitle||''}" style="margin-bottom:16px;">
+      <label class="text-small" style="margin-bottom:6px; display:block;">Mein Auto / Status</label><input type="text" id="prof-car" value="${live.currentUser.carLabel||''}" style="margin-bottom:24px;">
+      <button class="btn btn-primary w-full" onclick="saveProfile()">Profil speichern</button>`);
+    window.tempAv = live.currentUser.avatarDataUrl || '';
   }
 });
 
-document.body.addEventListener('change', e => {
-  if (e.target.dataset.action === 'change-theme') { state.theme = e.target.value; applyTheme(); saveState(); }
-  else if (e.target.dataset.action === 'toggle-shed') { state.settings.shedModuleEnabled = e.target.checked; saveState(); renderApp(''); }
-  else if (e.target.dataset.action === 'toggle-haptics') { state.settings.hapticsEnabled = e.target.checked; saveState(); renderApp(''); }
-});
-
-window.processAvatarUpload = function(e) {
-  const file = e.target.files[0];
-  if(!file) return;
-  const reader = new FileReader();
-  reader.onload = function(ev) {
-    const img = new Image();
-    img.onload = function() {
-      const canvas = document.createElement('canvas');
-      const size = Math.min(img.width, img.height);
-      canvas.width = 256; canvas.height = 256;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, (img.width-size)/2, (img.height-size)/2, size, size, 0, 0, 256, 256);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-      window.tempAv = dataUrl;
-      document.getElementById('prof-av-preview').innerHTML = `<img src="${dataUrl}" style="width:100%;height:100%;object-fit:cover;">`;
-    };
-    img.src = ev.target.result;
-  };
-  reader.readAsDataURL(file);
+window.editLinks = function() {
+  openSheet(`<h2 style="margin-bottom:24px;">Gruppen-Links</h2>
+    <div style="display:flex; flex-direction:column; gap:16px; margin-bottom:30px;">
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">WhatsApp-Gruppe</label><input type="text" id="link-wa" value="${live.adminSettings.groupLinks.whatsapp}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">Instagram</label><input type="text" id="link-ig" value="${live.adminSettings.groupLinks.instagram}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">Snapchat</label><input type="text" id="link-sc" value="${live.adminSettings.groupLinks.snapchat}"></div>
+      <div><label class="text-small" style="margin-bottom:6px; display:block;">Discord</label><input type="text" id="link-dc" value="${live.adminSettings.groupLinks.discord}"></div>
+    </div>
+    <div class="flex gap-3"><button class="btn btn-primary w-full" onclick="saveLinks()">Speichern</button></div>`);
 };
 
-window.saveProfile = function() {
-  const n = document.getElementById('prof-name').value.trim();
-  if(!n) return;
-  state.user = {
-    name: n,
-    role: document.getElementById('prof-role').value,
-    car: document.getElementById('prof-car').value.trim(),
-    avatar: window.tempAv
-  };
-  saveState();
-  closeSheet();
-  renderApp('');
-  vibrate(20);
+window.saveLinks = async function() {
+  try {
+    await db.collection('config').doc('adminSettings').update({
+      'groupLinks.whatsapp': document.getElementById('link-wa').value.trim(),
+      'groupLinks.instagram': document.getElementById('link-ig').value.trim(),
+      'groupLinks.snapchat': document.getElementById('link-sc').value.trim(),
+      'groupLinks.discord': document.getElementById('link-dc').value.trim(),
+      updatedAt: Date.now()
+    });
+    closeSheet();
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
 
-window.waSetS = function(s) {
-  document.getElementById('wa-stat-sel').value = s;
-  document.getElementById('wa-s-open').className = s==='OPEN'?'active':'';
-  document.getElementById('wa-s-work').className = s==='WORK'?'active':'';
-  document.getElementById('wa-s-close').className = s==='CLOSE'?'active':'';
-};
-
-window.executeWaPost = function(openApp) {
-  const sRaw = document.getElementById('wa-stat-sel').value;
-  const stat = sRaw === 'OPEN' ? 'OFFEN' : sRaw === 'WORK' ? 'AM SCHRAUBEN' : 'ZU';
-  const act = document.getElementById('wa-act-in').value.trim();
-  const pres = state.presence.map(p => p.name).join(', ');
-
-  let msg = `🚨 Schuppen ist ${stat}!\n`;
-  if (act) msg += `Aktion: ${act}\n`;
-  if (pres) msg += `Crew vor Ort: ${pres}\n`;
-
-  if (!openApp) {
-    navigator.clipboard.writeText(msg).then(() => alert("Kopiert!"));
-  } else {
-    if (window.AndroidBridge && window.AndroidBridge.shareText) window.AndroidBridge.shareText(msg);
-    else window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
-  }
-  closeSheet();
-};
-
-window.postSpotWa = function(name, address, time) {
-  if(!time) return;
-  const msg = `📍 Treffpunkt: ${name}\n⏰ Wann: ${time}\n🗺️ Maps: https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || name)}`;
-  if (window.AndroidBridge && window.AndroidBridge.shareText) window.AndroidBridge.shareText(msg);
-  else window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
-  closeSheet();
+window.shareSpot = function(id) {
+  const s = live.spots.find(x=>x.id===id);
+  if(!s) return;
+  openSheet(`<h2 style="margin-bottom:24px;">Treffpunkt posten</h2>
+    <div class="card" style="padding:16px; margin-bottom:24px; background:var(--surface-elevated);"><div style="font-weight:700; font-size:18px;">${s.name}</div><div class="text-small">📍 ${s.address}</div></div>
+    <div class="text-small" style="margin-bottom:10px; font-weight:600;">UHRZEIT</div>
+    <div class="scroll-x" style="margin-bottom:16px;">
+      <button onclick="postSpotWa('${s.name}', '${s.address}', 'Ab jetzt')" class="chip">Ab jetzt</button>
+      <button onclick="postSpotWa('${s.name}', '${s.address}', '20:00')" class="chip">20:00</button>
+      <button onclick="postSpotWa('${s.name}', '${s.address}', 'Spontan')" class="chip">Spontan</button>
+    </div>
+    <input type="text" id="spot-wa-time" placeholder="Oder Freitext tippen..." style="margin-bottom:24px;">
+    <button class="btn btn-whatsapp w-full" onclick="postSpotWa('${s.name}', '${s.address}', document.getElementById('spot-wa-time').value)">In WhatsApp öffnen</button>`);
 };
 
 window.calcFuel = function() {
@@ -1029,45 +926,75 @@ window.shareFuel = function() {
   else window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
 };
 
-window.saveLinks = function() {
-  state.links.whatsapp = document.getElementById('link-wa').value.trim();
-  state.links.instagram = document.getElementById('link-ig').value.trim();
-  state.links.snapchat = document.getElementById('link-sc').value.trim();
-  state.links.discord = document.getElementById('link-dc').value.trim();
-  saveState();
+window.waSetS = function(s) {
+  document.getElementById('wa-stat-sel').value = s;
+  document.getElementById('wa-s-open').className = s==='open'?'active':'';
+  document.getElementById('wa-s-work').className = s==='work'?'active':'';
+  document.getElementById('wa-s-close').className = s==='closed'?'active':'';
+};
+window.executeWaPost = function(openApp) {
+  const sRaw = document.getElementById('wa-stat-sel').value;
+  const stat = sRaw === 'open' ? 'OFFEN' : sRaw === 'work' ? 'AM SCHRAUBEN' : 'ZU';
+  const act = document.getElementById('wa-act-in').value.trim();
+  const pres = live.users.filter(u=>u.presenceStatus==='here'||u.presenceStatus==='omw').map(p => p.name).join(', ');
+  let msg = `🚨 Schuppen ist ${stat}!\n`;
+  if (act) msg += `Aktion: ${act}\n`;
+  if (pres) msg += `Crew vor Ort: ${pres}\n`;
+  if (!openApp) { navigator.clipboard.writeText(msg).then(() => showToast('Kopiert!', 'ok')); }
+  else { if (window.AndroidBridge && window.AndroidBridge.shareText) window.AndroidBridge.shareText(msg); else window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank'); }
   closeSheet();
-  renderApp('');
+};
+window.postSpotWa = function(name, address, time) {
+  if(!time) return;
+  const msg = `📍 Treffpunkt: ${name}\n⏰ Wann: ${time}\n🗺️ Maps: https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || name)}`;
+  if (window.AndroidBridge && window.AndroidBridge.shareText) window.AndroidBridge.shareText(msg); else window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  closeSheet();
 };
 
-window.restoreDefaultLinks = function() {
-  document.getElementById('link-wa').value = defaultData.links.whatsapp;
-  document.getElementById('link-ig').value = defaultData.links.instagram;
-  document.getElementById('link-sc').value = defaultData.links.snapchat;
-  document.getElementById('link-dc').value = defaultData.links.discord;
-  vibrate(20);
+window.processAvatarUpload = function(e) {
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev) {
+    const img = new Image();
+    img.onload = function() {
+      const canvas = document.createElement('canvas');
+      const size = Math.min(img.width, img.height);
+      canvas.width = 256; canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, (img.width-size)/2, (img.height-size)/2, size, size, 0, 0, 256, 256);
+      window.tempAv = canvas.toDataURL('image/jpeg', 0.82);
+      document.getElementById('prof-av-preview').innerHTML = `<img src="${window.tempAv}" style="width:100%;height:100%;object-fit:cover;">`;
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
 };
-
-window.finishOnboarding = function() {
-  const n = document.getElementById('ob-name').value.trim();
+window.saveProfile = async function() {
+  const n = document.getElementById('prof-name').value.trim();
   if(!n) return;
-  state.user = { name: n, role: document.getElementById('ob-role').value };
-  saveState();
-  document.getElementById('onboarding').classList.add('hidden');
-  renderApp('');
+  try {
+    await db.collection('users').doc(live.currentUser.id).update({
+      name: n,
+      crewTitle: document.getElementById('prof-role').value.trim(),
+      carLabel: document.getElementById('prof-car').value.trim(),
+      avatarDataUrl: window.tempAv || '',
+      updatedAt: Date.now()
+    });
+    closeSheet();
+    showToast('Profil gespeichert!', 'ok');
+  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
 
 function init() {
   applyTheme();
-
   const s = document.getElementById('splash');
   const txt = "SCHUPPENWERKSTATT";
   const el = document.getElementById('splash-typing');
   let i = 0;
-
   function typeChar() {
     if (i < txt.length) {
-      el.textContent += txt.charAt(i);
-      i++;
+      el.textContent += txt.charAt(i); i++;
       setTimeout(typeChar, 55 + Math.random() * 55);
     } else {
       document.getElementById('splash-cursor').style.animation = 'none';
@@ -1075,21 +1002,13 @@ function init() {
       document.getElementById('splash-subtitle').classList.add('show');
       document.getElementById('splash-loader').classList.add('show');
       document.getElementById('splash-loader-fill').style.width = '100%';
-
       const startApp = () => {
         s.style.display = 'none';
-        document.getElementById('app').style.display = 'flex';
         initFirebase();
-        if(!state.user) document.getElementById('onboarding').classList.remove('hidden');
-        renderApp();
       };
-      setTimeout(() => {
-        s.style.opacity = '0'; s.style.transform = 'scale(1.1)';
-        setTimeout(startApp, 400);
-      }, 1000);
+      setTimeout(() => { s.style.opacity = '0'; s.style.transform = 'scale(1.1)'; setTimeout(startApp, 400); }, 1000);
     }
   }
-
   setTimeout(typeChar, 600);
 }
 init();
