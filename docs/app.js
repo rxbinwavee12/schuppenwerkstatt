@@ -372,10 +372,10 @@ function timeAgo(ms) {
   if (!ms) return 'Gerade eben';
   const mins = Math.floor((Date.now() - ms) / 60000);
   if (mins < 1) return 'Gerade eben';
-  if (mins < 60) return `Vor ${mins} Min`;
+  if (mins < 60) return `Vor ${mins} Min.`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `Vor ${hrs} Std`;
-  return `Vor ${Math.floor(hrs/24)} Tagen`;
+  if (hrs < 24) return `Vor ${hrs} Std.`;
+  return `Vor ${Math.floor(hrs/24)} Tg.`;
 }
 
 // Goto Admin Center
@@ -447,9 +447,18 @@ function renderDashboard() {
   const presentUsers = live.users.filter(u => u.presenceStatus === 'here' || u.presenceStatus === 'omw');
   let avatars = '';
   if (presentUsers.length > 0) {
-    avatars = '<div style="display:flex; margin-left:12px;">' + presentUsers.map(p =>
-      `<div title="${p.name} (${p.presenceStatus})" style="width:40px;height:40px;border-radius:50%;background:${p.presenceStatus==='here'?'var(--accent)':'var(--warn)'};display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:700; border:2.5px solid var(--surface); margin-left:-12px; box-shadow:0 2px 8px rgba(0,0,0,0.15);">${p.name.substring(0,2).toUpperCase()}</div>`
-    ).join('') + '</div>';
+    avatars = '<div style="display:flex; flex-wrap:wrap; gap:12px; margin-left:12px;">' + presentUsers.map(p => {
+      const img = p.avatarDataUrl || p.avatar;
+      const bColor = p.presenceStatus === 'here' ? 'var(--ok)' : 'var(--warn)';
+      const inner = img ? `<img src="${img}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">` : p.name.substring(0,2).toUpperCase();
+      return `<div style="display:flex; flex-direction:column; align-items:center; width:48px;">
+        <div title="${p.name} (${p.presenceStatus})" style="width:44px;height:44px;border-radius:50%;background:${p.avatarColor||'var(--accent)'};display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:700; border:2.5px solid ${bColor}; box-shadow:0 2px 8px rgba(0,0,0,0.15); position:relative;">
+          ${inner}
+          <div style="position:absolute; bottom:-2px; right:-2px; width:12px; height:12px; background:${bColor}; border-radius:50%; border:2px solid var(--surface);"></div>
+        </div>
+        <div style="font-size:11px; color:var(--text-muted); margin-top:4px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${p.name}</div>
+      </div>`;
+    }).join('') + '</div>';
   } else {
     avatars = '<span class="text-small" style="margin-left:12px;">Keiner da...</span>';
   }
@@ -459,7 +468,8 @@ function renderDashboard() {
   if(poll && poll.votes) {
       totalVotes = Object.keys(poll.votes).length;
   }
-  const myAvatar = live.currentUser.avatarDataUrl ? `<img src="${live.currentUser.avatarDataUrl}" style="width:100%;height:100%;object-fit:cover;">` : live.currentUser.name.substring(0,2).toUpperCase();
+  const myAvatarUrl = live.currentUser.avatarDataUrl || live.currentUser.avatar;
+  const myAvatar = myAvatarUrl ? `<img src="${myAvatarUrl}" style="width:100%;height:100%;object-fit:cover;">` : live.currentUser.name.substring(0,2).toUpperCase();
 
   return `
     <header class="flex justify-between items-center mb-6">
@@ -474,12 +484,16 @@ function renderDashboard() {
       <div style="position:absolute; top:50%; left:50%; width:180px; height:180px; background:var(--${c}); border-radius:50%; transform:translate(-50%, -50%); filter:blur(60px); opacity:${isOp||isW?0.15:0}; transition:opacity 0.5s; z-index:0;"></div>
       <div style="position:relative; z-index:1;">
         <h2 style="font-size: 36px; color: var(--${c}); letter-spacing: 2px;">${statText}</h2>
-        <div class="text-small" style="margin-top:6px; margin-bottom: 24px;">Seit ${timeAgo(live.hubStatus.updatedAt)} von ${live.hubStatus.updatedBy || 'Crew'}</div>
+        <div class="text-small" style="margin-top:6px; margin-bottom: 24px;">${timeAgo(live.hubStatus.updatedAt)} von ${live.hubStatus.updatedBy || 'Crew'}</div>
+        ${isAdmin() ? `
         <div style="display:flex; background:var(--surface-elevated); border:1px solid var(--border); border-radius:16px; padding:6px; gap:6px; margin-bottom:26px;">
           <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${isOp?'background:var(--ok); color:#fff; box-shadow:0 4px 12px rgba(34,197,94,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('open')">OFFEN</button>
           <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${isW?'background:var(--warn); color:#fff; box-shadow:0 4px 12px rgba(245,158,11,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('work')">SCHRAUBEN</button>
           <button style="flex:1; border-radius:12px; font-weight:700; font-size:14px; min-height:42px; transition:0.3s; ${!isOp&&!isW?'background:var(--danger); color:#fff; box-shadow:0 4px 12px rgba(239,68,68,0.3);':'color:var(--text-muted);'}" onclick="setSchuppenStatus('closed')">ZU</button>
         </div>
+        ` : `
+        <div class="text-small" style="margin-bottom:26px; padding:8px; background:var(--surface-elevated); border-radius:8px; display:inline-block; opacity:0.8;">🔒 Status wird von Admins verwaltet</div>
+        `}
         <button data-action="open-wa-composer" class="btn btn-whatsapp w-full flex items-center justify-center gap-2">
           <svg width="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
           In WhatsApp posten
@@ -823,7 +837,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.4.1 – Fix Group Links</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.5 – Status Lock & Avatars</span>
     </div>`;
 }
 
@@ -991,6 +1005,7 @@ window.updatePresence = async function(status) {
 };
 
 window.setSchuppenStatus = async function(s) {
+  if (!isAdmin()) { showToast('Nur Admins dürfen den Schuppen-Status ändern.', 'error'); return; }
   vibrate(20);
   try {
     await db.collection('config').doc('hubStatus').set({ state: s, updatedBy: live.currentUser.name, updatedByUid: live.currentUser.id, updatedAt: Date.now() }, { merge: true });
@@ -1178,10 +1193,10 @@ window.processAvatarUpload = function(e) {
     img.onload = function() {
       const canvas = document.createElement('canvas');
       const size = Math.min(img.width, img.height);
-      canvas.width = 256; canvas.height = 256;
+      canvas.width = 160; canvas.height = 160;
       const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, (img.width-size)/2, (img.height-size)/2, size, size, 0, 0, 256, 256);
-      window.tempAv = canvas.toDataURL('image/jpeg', 0.82);
+      ctx.drawImage(img, (img.width-size)/2, (img.height-size)/2, size, size, 0, 0, 160, 160);
+      window.tempAv = canvas.toDataURL('image/jpeg', 0.72);
       document.getElementById('prof-av-preview').innerHTML = `<img src="${window.tempAv}" style="width:100%;height:100%;object-fit:cover;">`;
     };
     img.src = ev.target.result;
