@@ -528,6 +528,9 @@ function renderDashboard() {
             </div>`;
           }).join('')}
         </div>
+        ${(isAdmin() || (poll.createdByUid && poll.createdByUid === live.currentUser?.id)) ? `
+          <button data-action="del-poll" data-payload="${poll.id}" class="btn btn-secondary w-full" style="margin-top:14px; color:var(--danger); border-color:rgba(239,68,68,0.35);">Umfrage beenden & löschen</button>
+        ` : ''}
       ` : `
         <div style="text-align:center; padding:10px 0;">
           <div class="text-small" style="margin-bottom:16px;">Aktuell läuft keine Umfrage</div>
@@ -837,7 +840,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.5 – Status Lock & Avatars</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.5.2 – Deletable Polls</span>
     </div>`;
 }
 
@@ -1065,6 +1068,16 @@ document.body.addEventListener('click', e => {
     vibrate(10);
     const i1 = tabs.indexOf(currentTab), i2 = tabs.indexOf(p);
     currentTab = p; renderApp(i1 < i2 ? 'fade-slide-left' : 'fade-slide-right');
+  } else if (a === 'del-poll') {
+    vibrate(10);
+    const pollObj = live.polls.find(x => x.id === p);
+    if (!isAdmin() && pollObj?.createdByUid !== live.currentUser?.id) {
+      showToast('Nur Admins oder der Ersteller dürfen die Umfrage löschen.', 'error');
+      return;
+    }
+    db.collection('polls').doc(p).delete()
+      .then(() => showToast('Umfrage gelöscht.', 'ok'))
+      .catch(err => showToast('Lösch-Fehler: ' + (err.code || err.message), 'error'));
   } else if (a === 'open-timer') {
     openSheet(`<h2 style="text-align:center; margin-bottom:24px;">SPRINT TIMER</h2><div class="segmented"><button class="active">0-50</button><button>0-100</button></div><div style="text-align:center; font-family:var(--font-display); font-size:90px; font-weight:bold; color:var(--accent); margin:20px 0;">0<span style="font-size:24px; color:var(--text);">km/h</span></div><div style="text-align:center; color:var(--text-muted); font-size:15px; margin-bottom:32px;">GPS Suche...</div><button class="btn btn-primary w-full" onclick="closeSheet()">Zurück</button>`);
   } else if (a === 'open-fuel') {
