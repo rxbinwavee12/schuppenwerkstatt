@@ -576,7 +576,7 @@ function renderDashboard() {
       const img = p.avatarDataUrl || p.avatar;
       const bColor = p.presenceStatus === 'here' ? 'var(--ok)' : 'var(--warn)';
       const inner = img ? `<img src="${img}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">` : p.name.substring(0,2).toUpperCase();
-      return `<div style="display:flex; flex-direction:column; align-items:center; width:48px;">
+      return `<div data-action="view-profile" data-payload="${p.id || p.uid}" style="display:flex; flex-direction:column; align-items:center; width:48px; cursor:pointer;">
         <div title="${p.name} (${p.presenceStatus})" style="width:44px;height:44px;border-radius:50%;background:${p.avatarColor||'var(--accent)'};display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:700; border:2.5px solid ${bColor}; box-shadow:0 2px 8px rgba(0,0,0,0.15); position:relative;">
           ${inner}
           <div style="position:absolute; bottom:-2px; right:-2px; width:12px; height:12px; background:${bColor}; border-radius:50%; border:2px solid var(--surface);"></div>
@@ -881,7 +881,10 @@ function renderCrew() {
       <h3 style="font-size:14px; margin-bottom:12px; color:var(--warn);">👥 Aktive Accounts</h3>
       ${live.users.filter(u => u.role === 'member' || u.role === 'admin').map(u => `
         <div style="background:var(--surface-elevated); padding:12px; border-radius:12px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
-          <div><div style="font-weight:bold;">${u.name} <span class="pill ${u.role==='admin'?'warn':'ok'}">${u.role}</span></div></div>
+          <div data-action="view-profile" data-payload="${u.id}" style="cursor:pointer; flex:1; display:flex; align-items:center; justify-content:space-between; padding-right:12px;">
+            <div style="font-weight:bold;">${u.name} <span class="pill ${u.role==='admin'?'warn':'ok'}">${u.role}</span></div>
+            <div style="color:var(--text-muted); font-size:16px;">›</div>
+          </div>
           ${u.id !== live.currentUser.id ? `
             <div style="display:flex; gap:6px;">
               ${u.role === 'member' ? `<button onclick="setRole('${u.id}', 'admin')" class="btn btn-secondary" style="font-size:11px; padding:4px;">Befördern</button>` : `<button onclick="setRole('${u.id}', 'member')" class="btn btn-secondary" style="font-size:11px; padding:4px;">Herabstufen</button>`}
@@ -990,9 +993,57 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.1.1 – iOS Push Fix</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.2 – Crew Profiles</span>
     </div>`;
 }
+
+window.openUserProfileModal = function(uid) {
+  vibrate(10);
+  let u = live.users.find(x => x.id === uid);
+  if (!u && uid === live.currentUser?.id) u = live.currentUser;
+  if (!u) { showToast('Nutzer nicht gefunden', 'error'); return; }
+
+  const isMe = live.currentUser?.id === uid;
+  const avatarHtml = u.avatarDataUrl || u.avatar
+    ? `<img src="${u.avatarDataUrl || u.avatar}" style="width:100%;height:100%;object-fit:cover;">`
+    : u.name.substring(0,2).toUpperCase();
+
+  let pBadge = '⚫ Nicht da';
+  let pColor = 'var(--text-muted)';
+  if (u.presenceStatus === 'here') { pBadge = '🟢 Im Schuppen'; pColor = 'var(--ok)'; }
+  else if (u.presenceStatus === 'omw') { pBadge = '🟡 Auf dem Weg'; pColor = 'var(--warn)'; }
+
+  const roleBadge = u.role === 'admin'
+    ? `<span class="pill warn" style="font-size:10px; padding:2px 6px;">Admin</span>`
+    : `<span class="pill muted" style="font-size:10px; padding:2px 6px;">Crew</span>`;
+
+  openSheet(`
+    <div style="display:flex; flex-direction:column; align-items:center; margin-bottom:24px;">
+      <div style="width:88px; height:88px; border-radius:50%; background:${u.avatarColor || 'var(--accent)'}; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:28px; box-shadow:0 4px 16px var(--accent-glow); position:relative; overflow:hidden; border: 3px solid ${pColor};">
+        ${avatarHtml}
+      </div>
+      <div style="margin-top:12px; font-size:13px; font-weight:600; color:${pColor}; background:var(--surface-elevated); padding:4px 12px; border-radius:12px; border:1px solid ${pColor};">${pBadge}</div>
+    </div>
+
+    <div class="card" style="padding:16px; margin-bottom:24px; text-align:left;">
+      <div class="text-small" style="margin-bottom:4px; font-weight:600;">Spitzname</div>
+      <div class="text-body" style="margin-bottom:16px; display:flex; align-items:center; gap:8px; font-weight:700;">
+        ${u.name || 'Unbekannt'} ${roleBadge}
+      </div>
+
+      <div class="text-small" style="margin-bottom:4px; font-weight:600;">Crew-Rolle</div>
+      <div class="text-body" style="margin-bottom:16px;">${u.crewTitle || 'Crew-Mitglied'}</div>
+
+      <div class="text-small" style="margin-bottom:4px; font-weight:600;">Fahrzeug</div>
+      <div class="text-body">${u.carLabel || 'Noch kein Fahrzeug eingetragen'}</div>
+    </div>
+
+    <div style="display:flex; gap:12px;">
+      ${isMe ? `<button class="btn btn-secondary" style="flex:1;" onclick="closeSheet(); setTimeout(() => document.querySelector('[data-action=edit-profile]').click(), 300)">Profil bearbeiten</button>` : ''}
+      <button class="btn btn-primary" style="flex:1;" onclick="closeSheet()">Schließen</button>
+    </div>
+  `);
+};
 
 // Admin CRUD functions
 window.openPollForm = function() {
@@ -1381,6 +1432,8 @@ document.body.addEventListener('click', e => {
     vibrate(10);
     const i1 = tabs.indexOf(currentTab), i2 = tabs.indexOf(p);
     currentTab = p; renderApp(i1 < i2 ? 'fade-slide-left' : 'fade-slide-right');
+  } else if (a === 'view-profile') {
+    openUserProfileModal(p);
   } else if (a === 'del-poll') {
     vibrate(10);
     const pollObj = live.polls.find(x => x.id === p);
