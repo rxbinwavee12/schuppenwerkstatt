@@ -18,6 +18,8 @@ let userDocListener = null;
 let isAuthLoading = false;
 let authMode = 'login';
 let syncedFcmToken = null;
+let lastPushDebug = '';
+let autoPushTried = false;
 
 const DEFAULT_GROUP_LINKS = {
   whatsapp: 'https://chat.whatsapp.com/FGbk0q0kjmhDI9UXSt4TMg?s=cl&p=a&iam=2',
@@ -128,6 +130,9 @@ function initFirebase() {
               if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
                   const t = window.AndroidBridge.getFcmToken();
                   if (t) saveFcmTokenToFirestore(t);
+              } else if (!window.AndroidBridge && 'Notification' in window && Notification.permission === 'granted' && !localStorage.getItem('schuppen_web_fcm_token') && !autoPushTried) {
+                  autoPushTried = true;
+                  window.enablePushNotifications();
               }
           }
         } else {
@@ -956,7 +961,10 @@ function renderCrew() {
            ${isPushActiveOnThisDevice() ? `
              <span class="pill ok">Aktiv</span>
            ` : `
-             <button class="btn btn-secondary" style="font-size:12px; padding:6px 10px;" onclick="window.enablePushNotifications()">Aktivieren</button>
+             <div style="display:flex; flex-direction:column; align-items:flex-end;">
+                 <button class="btn btn-secondary" style="font-size:12px; padding:6px 10px; margin-bottom:4px;" onclick="window.enablePushNotifications()">Aktivieren</button>
+                 <div style="font-size: 11px; color: var(--text-muted); word-break: break-word; text-align:right; max-width: 140px;">Perm: ${'Notification' in window ? Notification.permission : 'n/a'} | ${lastPushDebug || 'Noch kein Token'}</div>
+             </div>
            `}
         </div>
       </div>
@@ -982,7 +990,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.1 – iOS Push & Prompt</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.1.1 – iOS Push Fix</span>
     </div>`;
 }
 
@@ -1242,24 +1250,51 @@ window.enablePushNotifications = async function() {
         const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
         if (isIos && !isStandalone) {
+            lastPushDebug = 'Browser statt PWA (iOS)';
             showToast("Auf dem iPhone erst über Teilen -> Zum Home-Bildschirm hinzufügen und von dort öffnen!", "warn");
+            scheduleRender();
             return;
         }
 
         if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+            lastPushDebug = 'Kein Notification/SW Support';
             showToast("Push wird von diesem Browser nicht unterstützt.", "error");
+            scheduleRender();
             return;
         }
 
         const perm = await Notification.requestPermission();
         if (perm !== 'granted') {
+             lastPushDebug = 'Berechtigung: ' + perm;
              showToast("Push-Berechtigung wurde abgelehnt. Bitte in den iPhone-Einstellungen aktivieren.", "error");
+             scheduleRender();
              return;
         }
 
-        const reg = await navigator.serviceWorker.ready;
+        let reg = await navigator.serviceWorker.getRegistration('./');
+        if (!reg) reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+        if (!reg.active) {
+            reg = await Promise.race([
+                navigator.serviceWorker.ready,
+                new Promise((_, rej) => setTimeout(() => rej(new Error('Service Worker Timeout (bitte App 1x neu starten)')), 6000))
+            ]);
+        }
+
+        if (typeof firebase.messaging !== 'function') throw new Error('firebase-messaging-compat.js nicht geladen');
+
         const messaging = firebase.messaging();
-        const token = await messaging.getToken({ vapidKey: VAPID_PUBLIC_KEY, serviceWorkerRegistration: reg });
+        let token = '';
+        try {
+            token = await messaging.getToken({ vapidKey: VAPID_PUBLIC_KEY, serviceWorkerRegistration: reg });
+        } catch (firstErr) {
+            try {
+                const oldSub = await reg.pushManager.getSubscription();
+                if (oldSub) await oldSub.unsubscribe();
+                token = await messaging.getToken({ vapidKey: VAPID_PUBLIC_KEY, serviceWorkerRegistration: reg });
+            } catch (secondErr) {
+                throw secondErr;
+            }
+        }
 
         if (!token) {
             throw new Error("Kein Push-Token von Apple/Firebase erhalten");
@@ -1268,8 +1303,10 @@ window.enablePushNotifications = async function() {
         localStorage.setItem('schuppen_web_fcm_token', token);
         await saveFcmTokenToFirestore(token);
 
+        lastPushDebug = 'OK (Token gespeichert: ' + token.slice(0, 10) + '...)';
+
         document.getElementById('push-prompt-banner')?.remove();
-        showToast("🔔 Push auf diesem Gerät aktiviert!", "ok");
+        showToast("🔔 iPhone-Push erfolgreich aktiviert!", "ok");
         scheduleRender();
 
         messaging.onMessage(payload => {
@@ -1277,19 +1314,17 @@ window.enablePushNotifications = async function() {
             showToast((n.title ? n.title + ': ' : '') + (n.body || 'Neue Nachricht'), 'ok');
         });
 
-    } catch(e) {
-        showToast("Fehler bei Push-Aktivierung: " + e.message, "error");
+    } catch(err) {
+        lastPushDebug = 'Fehler: ' + (err.code || '') + ' ' + (err.message || String(err));
+        showToast("Fehler bei Push-Aktivierung: " + err.message, "error");
+        scheduleRender();
     }
 }
 
-// Prüfe beim Start still, ob wir im Web schon Permission haben, das Token aber noch fehlt
+// Auto-Repair beim Start für PWA
 document.addEventListener('DOMContentLoaded', async () => {
-    if (!window.AndroidBridge && 'Notification' in window && Notification.permission === 'granted' && isApproved()) {
-        const localToken = localStorage.getItem('schuppen_web_fcm_token');
-        if (localToken) {
-            // Nur versuchen zu syncen (guard in saveFcmTokenToFirestore schützt vor loops)
-            saveFcmTokenToFirestore(localToken);
-        }
+    if (!window.AndroidBridge && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js', { scope: './' });
     }
 });
 
