@@ -1,9 +1,9 @@
-const CACHE_NAME = 'schuppenwerkstatt-v4.6.1';
+const CACHE_NAME = 'schuppenwerkstatt-v5.0';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=4.6.1',
-  './app.js?v=4.6.1',
+  './styles.css?v=5.0',
+  './app.js?v=5.0',
   './manifest.json',
   './icon.jpg'
 ];
@@ -64,5 +64,34 @@ self.addEventListener('fetch', e => {
            return cachedResponse || caches.match('./index.html');
         });
       })
+  );
+});
+
+self.addEventListener('push', event => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch (e) {}
+  const n = payload.notification || payload.data || {};
+  const title = n.title || 'Schuppenwerkstatt';
+  const body = n.body || 'Neue Crew-Nachricht!';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: './icon.jpg',
+      badge: './icon.jpg',
+      vibrate: [200, 100, 200],
+      data: { url: './' }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+      for (const client of list) {
+        if ('focus' in client) return client.focus();
+      }
+      if (clients.openWindow) return clients.openWindow('./');
+    })
   );
 });

@@ -1,5 +1,7 @@
 const DB_KEY = 'schuppenwerkstatt_local_v4';
 const BOOT_CACHE_KEY = 'schuppen_boot_cache_v1';
+const PUSH_WORKER_URL = 'https://schuppen-push.rotpilzlpt.workers.dev';
+const VAPID_PUBLIC_KEY = 'BP5WK6QarOeKgLxE1k3FN7WnfCupuAmiA3pgepQzWRH2-87DAxorzjZyeX2lH3ZMu2OUYcwH9pBbKSyPDAjTiZo';
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA7rx2ioY8ekBAdaJ2xdBlI63Tsz5JC5Ps",
   authDomain: "schubbnwerkstatt.firebaseapp.com",
@@ -120,6 +122,13 @@ function initFirebase() {
         if (doc.exists) {
           live.currentUser = { id: doc.id, ...doc.data() };
           checkApprovalState();
+
+          if (isApproved()) {
+              if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
+                  const t = window.AndroidBridge.getFcmToken();
+                  if (t) saveFcmTokenToFirestore(t);
+              }
+          }
         } else {
           // If no doc, log out or show approval gate
           showToast('Kein Profil gefunden.', 'error');
@@ -808,6 +817,18 @@ function renderCrew() {
           ` : '<div class="text-small">(Du)</div>'}
         </div>
       `).join('')}
+
+      <h3 style="font-size:14px; margin-top:24px; margin-bottom:12px; color:var(--warn);">📣 Live-Push an Crew senden</h3>
+      <div style="background:var(--surface-elevated); padding:12px; border-radius:12px; margin-bottom:8px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom: 12px;">
+              <button class="chip" onclick="document.getElementById('admin-push-title').value='Schuppen ist OFFEN!'; document.getElementById('admin-push-body').value='Tor ist auf – kommt rum!';">🟢 Schuppen offen</button>
+              <button class="chip" onclick="document.getElementById('admin-push-title').value='Wir sind am Schrauben!'; document.getElementById('admin-push-body').value='Werkstatt läuft, schaut gerne vorbei.';">🔧 Am Schrauben</button>
+              <button class="chip" onclick="document.getElementById('admin-push-title').value='Crew-Check'; document.getElementById('admin-push-body').value='Wer hat heute Bock auf Treffen?';">🍻 Treffen?</button>
+          </div>
+          <input type="text" id="admin-push-title" placeholder="Titel (z. B. Schuppen ist offen!)" style="margin-bottom:8px;">
+          <textarea id="admin-push-body" placeholder="Nachricht an alle Handys..." style="width:100%; min-height:80px; padding:12px; background:var(--surface); border:1px solid var(--border); border-radius:12px; color:var(--text); margin-bottom: 12px; font-family: inherit;"></textarea>
+          <button id="admin-push-send-btn" class="btn btn-primary w-full" style="background:var(--accent-glow); color:var(--accent);" onclick="window.sendAdminPush()">📣 Push an gesamte Crew senden</button>
+      </div>
     </div>
   ` : '';
 
@@ -862,6 +883,13 @@ function renderCrew() {
     <div class="section-title">SYSTEM</div>
     <div id="sys-settings" class="card" style="padding:0; overflow:hidden;">
       <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
+        <span class="text-body" style="font-weight:600;">🔔 Push-Benachrichtigungen aktivieren</span>
+        <div style="display:flex; align-items:center; gap: 8px;">
+           <span class="pill ${(live.currentUser?.fcmTokens || []).length > 0 ? 'ok' : 'muted'}">${(live.currentUser?.fcmTokens || []).length > 0 ? 'Aktiv' : 'Aus'}</span>
+           <button class="btn btn-secondary" style="font-size:12px; padding:6px 10px;" onclick="window.enablePushNotifications()">Aktivieren</button>
+        </div>
+      </div>
+      <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
         <span class="text-body" style="font-weight:600;">Design-Modus</span>
         <select onchange="localState.theme = this.value; saveLocalState(); applyTheme();" style="width:auto; min-height:36px; padding:6px 32px 6px 12px; background:var(--surface-elevated); border:none; text-align:right;">
           <option value="system" ${localState.theme==='system'?'selected':''}>System</option>
@@ -883,7 +911,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.6.1 – Smooth Splash</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.0 – Live Push</span>
     </div>`;
 }
 
@@ -1100,6 +1128,103 @@ window.toggleShedModule = async function(enabled) {
     await db.collection('config').doc('adminSettings').set({ shedModuleEnabled: enabled, updatedAt: Date.now() }, { merge: true });
   } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
 };
+
+function isApproved() {
+    return live.currentUser && (live.currentUser.role === 'admin' || live.currentUser.role === 'member');
+}
+
+async function saveFcmTokenToFirestore(token) {
+    if (!token || !auth?.currentUser || !isApproved()) return;
+    try {
+        await db.collection('users').doc(auth.currentUser.uid).update({
+            fcmTokens: firebase.firestore.FieldValue.arrayUnion(token),
+            updatedAt: Date.now()
+        });
+    } catch(e) { console.error("Error saving FCM token", e); }
+}
+
+window.onNativeFcmToken = (token) => saveFcmTokenToFirestore(token);
+
+window.enablePushNotifications = async function() {
+    if (!isApproved()) return;
+
+    if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
+        const t = window.AndroidBridge.getFcmToken();
+        if (t) {
+            saveFcmTokenToFirestore(t);
+            showToast("Android-Push ist aktiv!", "ok");
+            return;
+        }
+    }
+
+    if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+        showToast("Auf dem iPhone bitte erst über Teilen -> Zum Home-Bildschirm hinzufügen!", "error");
+        return;
+    }
+
+    try {
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+            const reg = await navigator.serviceWorker.ready;
+            const messaging = firebase.messaging();
+            const token = await messaging.getToken({ vapidKey: VAPID_PUBLIC_KEY, serviceWorkerRegistration: reg });
+            saveFcmTokenToFirestore(token);
+            showToast("Push-Benachrichtigungen aktiviert!", "ok");
+
+            messaging.onMessage(payload => {
+                const n = payload.notification || {};
+                showToast((n.title ? n.title + ': ' : '') + (n.body || 'Neue Nachricht'), 'ok');
+            });
+        } else {
+             showToast("Berechtigung für Push-Benachrichtigungen abgelehnt.", "error");
+        }
+    } catch(e) {
+        showToast("Fehler bei Push-Aktivierung: " + e.message, "error");
+    }
+}
+
+window.sendAdminPush = async function() {
+    if (!isAdmin()) return;
+
+    const title = document.getElementById('admin-push-title').value.trim();
+    const body = document.getElementById('admin-push-body').value.trim();
+    const btn = document.getElementById('admin-push-send-btn');
+
+    if (!title || !body) {
+        showToast("Bitte Titel und Nachricht eingeben.", "error");
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerText = "Wird gesendet...";
+
+    try {
+        const idToken = await auth.currentUser.getIdToken();
+        const res = await fetch(PUSH_WORKER_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + idToken
+            },
+            body: JSON.stringify({ title, body })
+        });
+
+        const data = await res.json();
+
+        if (res.ok) {
+            document.getElementById('admin-push-title').value = '';
+            document.getElementById('admin-push-body').value = '';
+            showToast(`Push gesendet! (${data.sent || 0} Gerät(e) erreicht)`, "ok");
+        } else {
+            showToast("Fehler: " + (data.error || "Unbekannt"), "error");
+        }
+    } catch(err) {
+        showToast("Fehler beim Senden: " + err.message, "error");
+    } finally {
+        btn.disabled = false;
+        btn.innerText = "📣 Push an gesamte Crew senden";
+    }
+}
 
 // Bottom Nav
 document.body.addEventListener('click', e => {

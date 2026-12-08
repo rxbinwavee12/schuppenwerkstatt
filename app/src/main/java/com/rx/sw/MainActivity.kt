@@ -27,6 +27,9 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.InputStream
 import androidx.core.content.ContextCompat
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity : ComponentActivity() {
     private var webView: WebView? = null
@@ -55,6 +58,29 @@ class MainActivity : ComponentActivity() {
         
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "schuppen_alerts",
+                "Schuppen-Alarme",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            notificationManager.createNotificationChannel(channel)
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        }
+
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            val prefs = getSharedPreferences("schuppen_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("fcm_token", token).apply()
+            
+            webView?.post {
+                webView?.evaluateJavascript("window.onNativeFcmToken && window.onNativeFcmToken('$token')", null)
+            }
         }
 
         // Versuche Farben sicher zu setzen, falls das API-Level oder OEM es nicht unterstützt
@@ -187,6 +213,12 @@ class MainActivity : ComponentActivity() {
 }
 
 class AndroidBridge(private val context: Context) {
+    @JavascriptInterface
+    fun getFcmToken(): String {
+        val prefs = context.getSharedPreferences("schuppen_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("fcm_token", "") ?: ""
+    }
+
     @JavascriptInterface
     fun vibrate(ms: Long) {
         try {
