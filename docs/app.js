@@ -17,6 +17,7 @@ let unsubscribeList = [];
 let userDocListener = null;
 let isAuthLoading = false;
 let authMode = 'login';
+let syncedFcmToken = null;
 
 const DEFAULT_GROUP_LINKS = {
   whatsapp: 'https://chat.whatsapp.com/FGbk0q0kjmhDI9UXSt4TMg?s=cl&p=a&iam=2',
@@ -123,7 +124,7 @@ function initFirebase() {
           live.currentUser = { id: doc.id, ...doc.data() };
           checkApprovalState();
 
-          if (isApproved()) {
+          if (isApproved() && !syncedFcmToken) {
               if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
                   const t = window.AndroidBridge.getFcmToken();
                   if (t) saveFcmTokenToFirestore(t);
@@ -177,13 +178,19 @@ function checkApprovalState() {
   }
 }
 
+let crewListenersActive = false;
+
 function stopAppListeners() {
   unsubscribeList.forEach(unsub => unsub());
   unsubscribeList = [];
+  crewListenersActive = false;
 }
 
 function startAppListeners() {
+  if (crewListenersActive) return;
+  crewListenersActive = true;
   stopAppListeners();
+  crewListenersActive = true;
   const listenDoc = (path, cb) => {
     const parts = path.split('/');
     unsubscribeList.push(db.collection(parts[0]).doc(parts[1]).onSnapshot(doc => {
@@ -366,6 +373,7 @@ window.logoutFirebase = () => {
     stopAppListeners();
     if(userDocListener) userDocListener();
     localStorage.removeItem(BOOT_CACHE_KEY);
+    syncedFcmToken = null;
     auth.signOut();
   }
 };
@@ -440,17 +448,24 @@ window.scheduleRender = function() {
   if(renderScheduled) return;
   renderScheduled = true;
   requestAnimationFrame(() => {
+    // Unterdrücke Re-Render, wenn ein Input/Textarea aktiv ist, um Tipp-Unterbrechungen zu vermeiden
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')) {
+        renderScheduled = false;
+        return;
+    }
     renderApp('');
     renderScheduled = false;
   });
 };
 
-function renderApp(direction = 'fade-slide-right') {
+function renderApp(direction = '') {
   if(!live.currentUser) return;
   try {
     const views = { dashboard: renderDashboard, garage: renderGarage, fridge: renderFridge, sound: renderSound, crew: renderCrew };
     if (views[currentTab]) {
-      contentArea.innerHTML = `<div class="${direction} stagger">${views[currentTab]()}</div>`;
+      const cls = direction ? `${direction} stagger` : '';
+      contentArea.innerHTML = `<div class="${cls}">${views[currentTab]()}</div>`;
     }
   } catch (e) {
     console.error("Render Error:", e);
@@ -911,7 +926,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.0 – Live Push</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.0.1 – Stable Push</span>
     </div>`;
 }
 
@@ -1135,6 +1150,13 @@ function isApproved() {
 
 async function saveFcmTokenToFirestore(token) {
     if (!token || !auth?.currentUser || !isApproved()) return;
+    const existingTokens = Array.isArray(live.currentUser?.fcmTokens) ? live.currentUser.fcmTokens : [];
+    if (syncedFcmToken === token || existingTokens.includes(token)) {
+        syncedFcmToken = token;
+        return;
+    }
+    syncedFcmToken = token;
+
     try {
         await db.collection('users').doc(auth.currentUser.uid).update({
             fcmTokens: firebase.firestore.FieldValue.arrayUnion(token),
