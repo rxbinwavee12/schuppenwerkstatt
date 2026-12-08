@@ -1043,7 +1043,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.3 – Fuhrpark & Crew</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.3.1 – Fix Profile Crash</span>
     </div>`;
 }
 
@@ -1094,7 +1094,7 @@ window.openUserProfileModal = function(uid) {
     </div>
 
     <div style="display:flex; gap:12px;">
-      ${isMe ? `<button class="btn btn-secondary" style="flex:1;" onclick="closeSheet(); setTimeout(() => document.querySelector('[data-action=edit-profile]').click(), 300)">Profil bearbeiten</button>` : ''}
+      ${isMe ? `<button class="btn btn-secondary" style="flex:1;" onclick="closeSheet(); setTimeout(() => openProfileEditor(), 300)">Profil bearbeiten</button>` : ''}
       <button class="btn btn-primary" style="flex:1;" onclick="closeSheet()">Schließen</button>
     </div>
   `);
@@ -1546,7 +1546,12 @@ document.body.addEventListener('click', e => {
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:30px;">${['🔧 Schrauben', '🍻 Chillen', '🏎️ Projekt', '🍕 Bestellen', 'Ab jetzt'].map(c => `<button onclick="document.getElementById('wa-act-in').value += '${c} '" class="chip">${c}</button>`).join('')}</div>
       <div class="flex gap-3"><button class="btn btn-secondary" onclick="executeWaPost(false)">Kopieren</button><button class="btn btn-whatsapp" onclick="executeWaPost(true)">WhatsApp</button></div>`);
   } else if (a === 'edit-profile') {
-    openSheet(`<h2 style="margin-bottom:24px; text-align:center;">Mein Profil</h2>
+    openProfileEditor();
+  }
+});
+
+window.openProfileEditor = function() {
+  openSheet(`<h2 style="margin-bottom:24px; text-align:center;">Mein Profil</h2>
       <div style="display:flex; flex-direction:column; align-items:center; margin-bottom:24px;">
         <div style="width:88px; height:88px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:28px; box-shadow:0 4px 16px var(--accent-glow); margin-bottom:16px; position:relative; overflow:hidden;" id="prof-av-preview">
           ${live.currentUser.avatarDataUrl ? `<img src="${live.currentUser.avatarDataUrl}" style="width:100%;height:100%;object-fit:cover;">` : live.currentUser.name.substring(0,2).toUpperCase()}
@@ -1560,9 +1565,8 @@ document.body.addEventListener('click', e => {
       <label class="text-small" style="margin-bottom:6px; display:block;">Crew-Rolle</label><input type="text" id="prof-role" value="${live.currentUser.crewTitle||''}" style="margin-bottom:16px;">
       <label class="text-small" style="margin-bottom:6px; display:block;">Mein Auto / Status</label><input type="text" id="prof-car" value="${live.currentUser.carLabel||''}" style="margin-bottom:24px;">
       <button class="btn btn-primary w-full" onclick="saveProfile()">Profil speichern</button>`);
-    window.tempAv = live.currentUser.avatarDataUrl || '';
-  }
-});
+  window.tempAv = live.currentUser.avatarDataUrl || '';
+};
 
 window.editLinks = function() {
   if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
