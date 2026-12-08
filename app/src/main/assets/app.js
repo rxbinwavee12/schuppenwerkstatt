@@ -883,7 +883,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.6 – Fast Boot</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.6.1 – Smooth Splash</span>
     </div>`;
 }
 
@@ -1283,25 +1283,38 @@ function init() {
   const el = document.getElementById('splash-typing');
   let i = 0;
 
-  // Hide splash faster if boot cache is ready
-  let splashDelay = bootCache ? 150 : 400;
+  // Startzeit merken, um Mindestdauer zu berechnen
+  const startTime = Date.now();
+  const MIN_SPLASH_MS = 1500;
 
   function typeChar() {
     if (i < txt.length) {
       el.textContent += txt.charAt(i); i++;
-      setTimeout(typeChar, 30 + Math.random() * 30); // Faster typing
+      // Etwas langsamer tippen für schönen Effekt (insg. ca 900-1100ms)
+      setTimeout(typeChar, 50 + Math.random() * 20);
     } else {
       document.getElementById('splash-cursor').style.animation = 'none';
       document.getElementById('splash-cursor').style.opacity = '1';
       document.getElementById('splash-subtitle').classList.add('show');
       document.getElementById('splash-loader').classList.add('show');
       document.getElementById('splash-loader-fill').style.width = '100%';
+
       const startApp = () => {
         s.style.display = 'none';
       };
-      setTimeout(() => { s.style.opacity = '0'; s.style.transform = 'scale(1.1)'; setTimeout(startApp, 300); }, splashDelay);
+
+      const timeElapsed = Date.now() - startTime;
+      // Nach dem Tippen kurz stehen lassen (400ms) + sicherstellen, dass mind. 1.5s vergangen sind
+      const remainingWait = Math.max(400, MIN_SPLASH_MS - timeElapsed);
+
+      setTimeout(() => {
+        s.style.transition = 'opacity 0.35s ease';
+        s.style.opacity = '0';
+        setTimeout(startApp, 350);
+      }, remainingWait);
     }
   }
+  // Kurz warten vorm Loslegen
   setTimeout(typeChar, 100);
 }
 init();
