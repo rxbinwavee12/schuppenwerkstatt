@@ -148,6 +148,58 @@ function initFirebase() {
   });
 }
 
+function isPushActiveOnThisDevice() {
+    if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
+        const nativeToken = window.AndroidBridge.getFcmToken();
+        const existing = Array.isArray(live.currentUser?.fcmTokens) ? live.currentUser.fcmTokens : [];
+        return !!nativeToken && (existing.includes(nativeToken) || syncedFcmToken === nativeToken);
+    } else {
+        return ('Notification' in window) && Notification.permission === 'granted' && !!localStorage.getItem('schuppen_web_fcm_token');
+    }
+}
+
+function showPushPromptBannerIfNeeded() {
+    if (window.AndroidBridge) return; // Nicht auf Android
+    if (isPushActiveOnThisDevice()) return; // Schon aktiv
+    if (sessionStorage.getItem('push_banner_dismissed') === '1') return; // Weggeklickt
+    if (document.getElementById('push-prompt-banner')) return; // Schon da
+
+    const banner = document.createElement('div');
+    banner.id = 'push-prompt-banner';
+    banner.style.cssText = `
+        position: fixed;
+        bottom: 90px; /* Über Bottom Nav */
+        left: 16px;
+        right: 16px;
+        background: var(--surface-elevated);
+        border: 2px solid var(--accent);
+        border-radius: 16px;
+        padding: 16px;
+        z-index: 8000;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        animation: slideUp 0.4s ease-out;
+    `;
+    banner.innerHTML = `
+        <div>
+            <div style="font-weight: 700; font-size: 16px; color: var(--accent); margin-bottom: 4px;">🔔 Push aktivieren</div>
+            <div style="font-size: 14px; color: var(--text); line-height: 1.4;">Erhalte sofort eine Nachricht auf dem Sperrbildschirm, wenn der Schuppen offen ist.</div>
+        </div>
+        <div style="display: flex; gap: 8px;">
+            <button class="btn btn-primary" style="flex: 1; padding: 10px;" onclick="window.enablePushNotifications()">Aktivieren</button>
+            <button class="btn btn-secondary" style="flex: 1; padding: 10px;" onclick="sessionStorage.setItem('push_banner_dismissed','1'); document.getElementById('push-prompt-banner')?.remove();">Später</button>
+        </div>
+    `;
+
+    const style = document.createElement('style');
+    style.textContent = `@keyframes slideUp { from { transform: translateY(100px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }`;
+    document.head.appendChild(style);
+
+    document.body.appendChild(banner);
+}
+
 function checkApprovalState() {
   if(!live.currentUser) return;
   const role = live.currentUser.role;
@@ -162,6 +214,7 @@ function checkApprovalState() {
     updateBootCache();
     if(unsubscribeList.length === 0) startAppListeners();
     scheduleRender();
+    showPushPromptBannerIfNeeded();
   } else {
     gate.classList.remove('hidden');
     app.style.display = 'none';
@@ -898,10 +951,13 @@ function renderCrew() {
     <div class="section-title">SYSTEM</div>
     <div id="sys-settings" class="card" style="padding:0; overflow:hidden;">
       <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
-        <span class="text-body" style="font-weight:600;">🔔 Push-Benachrichtigungen aktivieren</span>
+        <span class="text-body" style="font-weight:600;">🔔 Push-Benachrichtigungen</span>
         <div style="display:flex; align-items:center; gap: 8px;">
-           <span class="pill ${(live.currentUser?.fcmTokens || []).length > 0 ? 'ok' : 'muted'}">${(live.currentUser?.fcmTokens || []).length > 0 ? 'Aktiv' : 'Aus'}</span>
-           <button class="btn btn-secondary" style="font-size:12px; padding:6px 10px;" onclick="window.enablePushNotifications()">Aktivieren</button>
+           ${isPushActiveOnThisDevice() ? `
+             <span class="pill ok">Aktiv</span>
+           ` : `
+             <button class="btn btn-secondary" style="font-size:12px; padding:6px 10px;" onclick="window.enablePushNotifications()">Aktivieren</button>
+           `}
         </div>
       </div>
       <div class="flex justify-between items-center" style="padding:18px 20px; border-bottom: 1px solid var(--border);">
@@ -926,7 +982,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.0.1 – Stable Push</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.1 – iOS Push & Prompt</span>
     </div>`;
 }
 
@@ -1170,40 +1226,72 @@ window.onNativeFcmToken = (token) => saveFcmTokenToFirestore(token);
 window.enablePushNotifications = async function() {
     if (!isApproved()) return;
 
-    if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
-        const t = window.AndroidBridge.getFcmToken();
-        if (t) {
-            saveFcmTokenToFirestore(t);
-            showToast("Android-Push ist aktiv!", "ok");
+    try {
+        if (window.AndroidBridge && window.AndroidBridge.getFcmToken) {
+            const t = window.AndroidBridge.getFcmToken();
+            if (t) {
+                await saveFcmTokenToFirestore(t);
+                showToast("Android-Push ist aktiv!", "ok");
+                document.getElementById('push-prompt-banner')?.remove();
+                scheduleRender();
+                return;
+            }
+        }
+
+        const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+        if (isIos && !isStandalone) {
+            showToast("Auf dem iPhone erst über Teilen -> Zum Home-Bildschirm hinzufügen und von dort öffnen!", "warn");
             return;
         }
-    }
 
-    if (!('Notification' in window) || !('serviceWorker' in navigator)) {
-        showToast("Auf dem iPhone bitte erst über Teilen -> Zum Home-Bildschirm hinzufügen!", "error");
-        return;
-    }
-
-    try {
-        const perm = await Notification.requestPermission();
-        if (perm === 'granted') {
-            const reg = await navigator.serviceWorker.ready;
-            const messaging = firebase.messaging();
-            const token = await messaging.getToken({ vapidKey: VAPID_PUBLIC_KEY, serviceWorkerRegistration: reg });
-            saveFcmTokenToFirestore(token);
-            showToast("Push-Benachrichtigungen aktiviert!", "ok");
-
-            messaging.onMessage(payload => {
-                const n = payload.notification || {};
-                showToast((n.title ? n.title + ': ' : '') + (n.body || 'Neue Nachricht'), 'ok');
-            });
-        } else {
-             showToast("Berechtigung für Push-Benachrichtigungen abgelehnt.", "error");
+        if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+            showToast("Push wird von diesem Browser nicht unterstützt.", "error");
+            return;
         }
+
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+             showToast("Push-Berechtigung wurde abgelehnt. Bitte in den iPhone-Einstellungen aktivieren.", "error");
+             return;
+        }
+
+        const reg = await navigator.serviceWorker.ready;
+        const messaging = firebase.messaging();
+        const token = await messaging.getToken({ vapidKey: VAPID_PUBLIC_KEY, serviceWorkerRegistration: reg });
+
+        if (!token) {
+            throw new Error("Kein Push-Token von Apple/Firebase erhalten");
+        }
+
+        localStorage.setItem('schuppen_web_fcm_token', token);
+        await saveFcmTokenToFirestore(token);
+
+        document.getElementById('push-prompt-banner')?.remove();
+        showToast("🔔 Push auf diesem Gerät aktiviert!", "ok");
+        scheduleRender();
+
+        messaging.onMessage(payload => {
+            const n = payload.notification || {};
+            showToast((n.title ? n.title + ': ' : '') + (n.body || 'Neue Nachricht'), 'ok');
+        });
+
     } catch(e) {
         showToast("Fehler bei Push-Aktivierung: " + e.message, "error");
     }
 }
+
+// Prüfe beim Start still, ob wir im Web schon Permission haben, das Token aber noch fehlt
+document.addEventListener('DOMContentLoaded', async () => {
+    if (!window.AndroidBridge && 'Notification' in window && Notification.permission === 'granted' && isApproved()) {
+        const localToken = localStorage.getItem('schuppen_web_fcm_token');
+        if (localToken) {
+            // Nur versuchen zu syncen (guard in saveFcmTokenToFirestore schützt vor loops)
+            saveFcmTokenToFirestore(localToken);
+        }
+    }
+});
 
 window.sendAdminPush = async function() {
     if (!isAdmin()) return;

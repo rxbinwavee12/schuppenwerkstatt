@@ -1,9 +1,9 @@
-const CACHE_NAME = 'schuppenwerkstatt-v5.0.1';
+const CACHE_NAME = 'schuppenwerkstatt-v5.1';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=5.0',
-  './app.js?v=5.0',
+  './styles.css?v=5.1',
+  './app.js?v=5.1',
   './manifest.json',
   './icon.jpg'
 ];
