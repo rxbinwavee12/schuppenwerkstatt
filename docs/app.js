@@ -517,6 +517,10 @@ window.scheduleRender = function() {
   });
 };
 
+function canEditVehicle(car) {
+  return isAdmin() || (!!car?.ownerUid && car.ownerUid === live.currentUser?.id);
+}
+
 function renderApp(direction = '') {
   if(!live.currentUser) return;
   try {
@@ -688,17 +692,37 @@ function renderGarage() {
                else if(diff < 60) { tc='warn'; tt='Bald fällig'; }
              }
           }
+          let ownerHtml = `<div class="text-small mb-4">${v.owner} • Bj. ${v.year} ${v.plate ? `• <span style="border:1px solid var(--border); padding:2px 6px; border-radius:4px; font-family:monospace; background:#fff; color:#000;">${v.plate}</span>` : ''}</div>`;
+          if (v.ownerUid) {
+            const ownerUser = live.users.find(u => u.id === v.ownerUid);
+            if (ownerUser) {
+              const miniAv = ownerUser.avatarDataUrl || ownerUser.avatar
+                ? `<img src="${ownerUser.avatarDataUrl || ownerUser.avatar}" style="width:100%;height:100%;object-fit:cover;">`
+                : ownerUser.name.substring(0,2).toUpperCase();
+              ownerHtml = `
+                <div class="text-small mb-4" style="display:flex; align-items:center; gap:6px;">
+                  <div data-action="view-profile" data-payload="${ownerUser.id}" style="display:flex; align-items:center; gap:6px; background:var(--surface-elevated); padding:2px 8px 2px 2px; border-radius:12px; cursor:pointer; border:1px solid var(--border);">
+                    <div style="width:20px;height:20px;border-radius:50%;background:${ownerUser.avatarColor||'var(--accent)'};color:#fff;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;overflow:hidden;">${miniAv}</div>
+                    <span style="font-weight:600; color:var(--text);">${ownerUser.name}</span>
+                    <span style="color:var(--text-muted); font-size:14px; margin-left:2px;">›</span>
+                  </div>
+                  <span>• Bj. ${v.year} ${v.plate ? `• <span style="border:1px solid var(--border); padding:2px 6px; border-radius:4px; font-family:monospace; background:#fff; color:#000;">${v.plate}</span>` : ''}</span>
+                </div>
+              `;
+            }
+          }
+
           return `
           <div class="card" style="padding:22px; position:relative;">
-            ${isAdmin() ? `<div style="position:absolute; top:12px; right:12px; display:flex; gap:6px;">
+            ${canEditVehicle(v) ? `<div style="position:absolute; top:12px; right:12px; display:flex; gap:6px;">
                <button onclick="openVehicleForm('${v.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
-               <button onclick="deleteVehicle('${v.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--danger);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+               ${isAdmin() ? `<button onclick="deleteVehicle('${v.id}')" style="background:var(--surface-elevated);border:1px solid var(--border);color:var(--danger);border-radius:8px;padding:6px;"><svg width="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>` : ''}
             </div>` : ''}
-            <div class="flex justify-between items-start mb-1" style="${isAdmin()?'padding-right:70px;':''}">
+            <div class="flex justify-between items-start mb-1" style="${canEditVehicle(v)?'padding-right:70px;':''}">
               <h3 class="card-title">${v.name}</h3>
               <span class="pill ${v.status==='Läuft'?'ok':v.status==='Baustelle'?'danger':'warn'}">${v.status}</span>
             </div>
-            <div class="text-small mb-4">${v.owner} • Bj. ${v.year} ${v.plate ? `• <span style="border:1px solid var(--border); padding:2px 6px; border-radius:4px; font-family:monospace; background:#fff; color:#000;">${v.plate}</span>` : ''}</div>
+            ${ownerHtml}
             <div style="display:flex; background:var(--surface-elevated); border-radius:14px; padding:12px; gap:8px;">
               <div style="flex:1; text-align:center; border-right:1px solid var(--border);">
                 <div class="text-small">PS</div><div style="font-weight:700; font-size:16px;">${v.ps}</div>
@@ -913,6 +937,32 @@ function renderCrew() {
   return `
     <header class="flex justify-between items-center mb-6"><h1 class="header-title">CREW & SYSTEM</h1></header>
 
+    <div class="section-title">👥 CREW-MITGLIEDER</div>
+    <div class="card" style="padding:16px;">
+      ${live.users.filter(u => u.role === 'member' || u.role === 'admin').map(u => {
+        const isMe = u.id === live.currentUser.id;
+        const pColor = u.presenceStatus === 'here' ? 'var(--ok)' : u.presenceStatus === 'omw' ? 'var(--warn)' : 'transparent';
+        const miniAv = u.avatarDataUrl || u.avatar
+          ? `<img src="${u.avatarDataUrl || u.avatar}" style="width:100%;height:100%;object-fit:cover;">`
+          : u.name.substring(0,2).toUpperCase();
+        return `
+        <div data-action="view-profile" data-payload="${u.id}" style="background:var(--surface-elevated); padding:10px 12px; border-radius:12px; margin-bottom:8px; display:flex; align-items:center; cursor:pointer;">
+          <div style="width:36px; height:36px; border-radius:50%; background:${u.avatarColor || 'var(--accent)'}; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:14px; margin-right:12px; position:relative; overflow:hidden;">
+            ${miniAv}
+            ${pColor !== 'transparent' ? `<div style="position:absolute; bottom:0; right:0; width:10px; height:10px; background:${pColor}; border-radius:50%; border:2px solid var(--surface-elevated);"></div>` : ''}
+          </div>
+          <div style="flex:1;">
+            <div style="font-weight:700; font-size:15px; color:var(--text); display:flex; align-items:center; gap:6px;">
+              ${u.name} ${isMe ? '<span class="text-small" style="color:var(--accent); font-weight:normal;">(Du)</span>' : ''}
+            </div>
+            <div class="text-small" style="font-size:12px;">${u.crewTitle || 'Crew-Mitglied'}</div>
+          </div>
+          <div style="color:var(--text-muted); font-size:18px;">›</div>
+        </div>
+        `;
+      }).join('')}
+    </div>
+
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <div class="section-title" style="margin:0;">UNSERE GRUPPEN</div>
       ${isAdmin() ? `<button onclick="editLinks()" class="text-accent text-small font-bold" style="padding:4px;">Bearbeiten</button>` : ''}
@@ -993,7 +1043,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.2 – Crew Profiles</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.3 – Fuhrpark & Crew</span>
     </div>`;
 }
 
@@ -1017,6 +1067,11 @@ window.openUserProfileModal = function(uid) {
     ? `<span class="pill warn" style="font-size:10px; padding:2px 6px;">Admin</span>`
     : `<span class="pill muted" style="font-size:10px; padding:2px 6px;">Crew</span>`;
 
+  const userCars = live.vehicles.filter(v => v.ownerUid === u.id);
+  const carsHtml = userCars.length > 0
+    ? userCars.map(c => `<div style="background:var(--surface); padding:8px; border-radius:8px; margin-top:6px; border:1px solid var(--border); font-size:13px;"><span style="font-weight:600;">${c.name}</span> <span class="pill ${c.status==='Läuft'?'ok':c.status==='Baustelle'?'danger':'warn'}" style="font-size:10px; padding:2px 6px; float:right;">${c.status}</span></div>`).join('')
+    : `<div class="text-body">${u.carLabel || 'Noch kein Fahrzeug eingetragen'}</div>`;
+
   openSheet(`
     <div style="display:flex; flex-direction:column; align-items:center; margin-bottom:24px;">
       <div style="width:88px; height:88px; border-radius:50%; background:${u.avatarColor || 'var(--accent)'}; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:28px; box-shadow:0 4px 16px var(--accent-glow); position:relative; overflow:hidden; border: 3px solid ${pColor};">
@@ -1034,8 +1089,8 @@ window.openUserProfileModal = function(uid) {
       <div class="text-small" style="margin-bottom:4px; font-weight:600;">Crew-Rolle</div>
       <div class="text-body" style="margin-bottom:16px;">${u.crewTitle || 'Crew-Mitglied'}</div>
 
-      <div class="text-small" style="margin-bottom:4px; font-weight:600;">Fahrzeug</div>
-      <div class="text-body">${u.carLabel || 'Noch kein Fahrzeug eingetragen'}</div>
+      <div class="text-small" style="margin-bottom:4px; font-weight:600;">Fahrzeug(e)</div>
+      ${carsHtml}
     </div>
 
     <div style="display:flex; gap:12px;">
@@ -1065,12 +1120,30 @@ window.savePoll = async function() {
 };
 
 window.openVehicleForm = function(id = null) {
-  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
   const v = id ? live.vehicles.find(x=>x.id===id) : null;
+  if(!id && !isAdmin()) { showToast('Nur Admins können neue Fahrzeuge anlegen.', 'error'); return; }
+  if(id && !canEditVehicle(v)) { showToast('Du hast keine Berechtigung für dieses Fahrzeug.', 'error'); return; }
+
+  let ownerDropdown = '';
+  if (isAdmin()) {
+      const usersOpts = live.users
+        .filter(u => u.role === 'admin' || u.role === 'member')
+        .sort((a,b) => a.name.localeCompare(b.name))
+        .map(u => `<option value="${u.id}" ${v && v.ownerUid === u.id ? 'selected' : ''}>${u.name}</option>`)
+        .join('');
+      ownerDropdown = `
+        <select id="v-owner-uid" style="margin-bottom:12px;">
+          <option value="">— Kein Mitglied zugewiesen —</option>
+          ${usersOpts}
+        </select>
+      `;
+  }
+
   openSheet(`<h2 style="margin-bottom:24px;">${v?'Auto bearbeiten':'Neues Auto'}</h2>
     <input type="text" id="v-name" placeholder="Marke/Modell" value="${v?v.name:''}" style="margin-bottom:12px;">
     <input type="text" id="v-plate" placeholder="Kennzeichen" value="${v?v.plate||'':''}" style="margin-bottom:12px;">
-    <input type="text" id="v-owner" placeholder="Besitzer" value="${v?v.owner:''}" style="margin-bottom:12px;">
+    ${ownerDropdown}
+    <input type="text" id="v-owner" placeholder="Besitzer (Freitext)" value="${v?v.owner:''}" style="margin-bottom:12px;">
     <div style="display:flex; gap:10px; margin-bottom:12px;">
       <input type="number" id="v-year" placeholder="Baujahr" value="${v?v.year:''}" style="flex:1;">
       <input type="number" id="v-ps" placeholder="PS" value="${v?v.ps:''}" style="flex:1;">
@@ -1087,7 +1160,10 @@ window.openVehicleForm = function(id = null) {
     <button class="btn btn-primary w-full" onclick="saveVehicle('${id||''}')">Speichern</button>`);
 };
 window.saveVehicle = async function(id) {
-  if(!isAdmin()){ showToast('Aktuell nur für Admins freigeschaltet.', 'error'); return; }
+  const v = id ? live.vehicles.find(x=>x.id===id) : null;
+  if(!id && !isAdmin()) { showToast('Nur Admins können neue Fahrzeuge anlegen.', 'error'); return; }
+  if(id && !canEditVehicle(v)) { showToast('Du hast keine Berechtigung für dieses Fahrzeug.', 'error'); return; }
+
   const data = {
     name: document.getElementById('v-name').value.trim(),
     plate: document.getElementById('v-plate').value.trim(),
@@ -1098,6 +1174,14 @@ window.saveVehicle = async function(id) {
     tuev: document.getElementById('v-tuev').value.trim(),
     status: document.getElementById('v-stat').value
   };
+
+  if (isAdmin()) {
+      const ownerUidEl = document.getElementById('v-owner-uid');
+      if (ownerUidEl) {
+          data.ownerUid = ownerUidEl.value;
+      }
+  }
+
   if(!data.name || !data.owner) { showToast('Pflichtfelder: Name, Besitzer', 'error'); return; }
   if(id) await fireUpdate('vehicles', id, data);
   else await fireAdd('vehicles', data);
