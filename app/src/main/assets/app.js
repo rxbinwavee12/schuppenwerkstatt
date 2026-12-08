@@ -1,4 +1,5 @@
 const DB_KEY = 'schuppenwerkstatt_local_v4';
+const BOOT_CACHE_KEY = 'schuppen_boot_cache_v1';
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyA7rx2ioY8ekBAdaJ2xdBlI63Tsz5JC5Ps",
   authDomain: "schubbnwerkstatt.firebaseapp.com",
@@ -32,6 +33,32 @@ let live = {
   users: [], polls: [], vehicles: [], sprintRuns: [], spots: [], playlists: [],
   songRequests: [], trunkGear: [], quotes: [], fridgeItems: [], cashEntries: [], shoppingItems: []
 };
+
+// Check Boot Cache
+let bootCache = null;
+try { bootCache = JSON.parse(localStorage.getItem(BOOT_CACHE_KEY)); } catch(e) {}
+if (bootCache && bootCache.currentUser && (bootCache.currentUser.role === 'admin' || bootCache.currentUser.role === 'member')) {
+  live.currentUser = bootCache.currentUser;
+  live.hubStatus = bootCache.hubStatus || live.hubStatus;
+  live.adminSettings = bootCache.adminSettings || live.adminSettings;
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('approval-gate-screen').classList.add('hidden');
+    document.getElementById('app').style.display = 'flex';
+    renderApp('');
+  });
+}
+
+function updateBootCache() {
+  if (live.currentUser && (live.currentUser.role === 'admin' || live.currentUser.role === 'member')) {
+    localStorage.setItem(BOOT_CACHE_KEY, JSON.stringify({
+      currentUser: live.currentUser,
+      hubStatus: live.hubStatus,
+      adminSettings: live.adminSettings
+    }));
+  } else {
+    localStorage.removeItem(BOOT_CACHE_KEY);
+  }
+}
 
 // UI State
 const tabs = ['dashboard', 'garage', 'fridge', 'sound', 'crew'];
@@ -96,6 +123,7 @@ function initFirebase() {
         } else {
           // If no doc, log out or show approval gate
           showToast('Kein Profil gefunden.', 'error');
+          localStorage.removeItem(BOOT_CACHE_KEY);
           auth.signOut();
         }
       }, err => showToast('User-Sync Fehler: ' + err.message, 'error'));
@@ -105,6 +133,7 @@ function initFirebase() {
       document.getElementById('app').style.display = 'none';
       stopAppListeners();
       live.currentUser = null;
+      localStorage.removeItem(BOOT_CACHE_KEY);
     }
   });
 }
@@ -120,12 +149,14 @@ function checkApprovalState() {
   if (role === 'admin' || role === 'member') {
     gate.classList.add('hidden');
     app.style.display = 'flex';
+    updateBootCache();
     if(unsubscribeList.length === 0) startAppListeners();
-    renderApp('');
+    scheduleRender();
   } else {
     gate.classList.remove('hidden');
     app.style.display = 'none';
     stopAppListeners();
+    localStorage.removeItem(BOOT_CACHE_KEY);
     info.innerText = `${live.currentUser.name} (${live.currentUser.email})`;
     if (role === 'rejected') {
       title.innerText = 'ZUGANG ABGELEHNT';
@@ -155,11 +186,11 @@ function startAppListeners() {
     if(sortField) q = q.orderBy(sortField, 'desc');
     unsubscribeList.push(q.onSnapshot(snap => {
       live[arrName] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      renderApp('');
+      scheduleRender();
     }, err => showToast('Sync Fehler (' + col + '): ' + (err.code||err.message), 'error')));
   };
 
-  listenDoc('config/hubStatus', data => { live.hubStatus = data; renderApp(''); });
+  listenDoc('config/hubStatus', data => { live.hubStatus = data; updateBootCache(); scheduleRender(); });
   listenDoc('config/adminSettings', data => {
     live.adminSettings = {
       ...live.adminSettings,
@@ -168,7 +199,8 @@ function startAppListeners() {
       groupLinks: { ...DEFAULT_GROUP_LINKS, ...(data.groupLinks || data.links || {}) },
       rules: Array.isArray(data.rules) ? data.rules : []
     };
-    renderApp('');
+    updateBootCache();
+    scheduleRender();
   });
   listenCol('users', 'createdAt', 'users');
   listenCol('polls', 'createdAt', 'polls');
@@ -324,6 +356,7 @@ window.logoutFirebase = () => {
   if(auth) {
     stopAppListeners();
     if(userDocListener) userDocListener();
+    localStorage.removeItem(BOOT_CACHE_KEY);
     auth.signOut();
   }
 };
@@ -392,6 +425,16 @@ window.goToAdminCenter = function() {
 
 // Rendering
 const contentArea = document.getElementById('content');
+let renderScheduled = false;
+
+window.scheduleRender = function() {
+  if(renderScheduled) return;
+  renderScheduled = true;
+  requestAnimationFrame(() => {
+    renderApp('');
+    renderScheduled = false;
+  });
+};
 
 function renderApp(direction = 'fade-slide-right') {
   if(!live.currentUser) return;
@@ -840,7 +883,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.5.2 – Deletable Polls</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v4.6 – Fast Boot</span>
     </div>`;
 }
 
@@ -1234,14 +1277,19 @@ window.saveProfile = async function() {
 
 function init() {
   applyTheme();
+  initFirebase();
   const s = document.getElementById('splash');
   const txt = "SCHUPPENWERKSTATT";
   const el = document.getElementById('splash-typing');
   let i = 0;
+
+  // Hide splash faster if boot cache is ready
+  let splashDelay = bootCache ? 150 : 400;
+
   function typeChar() {
     if (i < txt.length) {
       el.textContent += txt.charAt(i); i++;
-      setTimeout(typeChar, 55 + Math.random() * 55);
+      setTimeout(typeChar, 30 + Math.random() * 30); // Faster typing
     } else {
       document.getElementById('splash-cursor').style.animation = 'none';
       document.getElementById('splash-cursor').style.opacity = '1';
@@ -1250,11 +1298,10 @@ function init() {
       document.getElementById('splash-loader-fill').style.width = '100%';
       const startApp = () => {
         s.style.display = 'none';
-        initFirebase();
       };
-      setTimeout(() => { s.style.opacity = '0'; s.style.transform = 'scale(1.1)'; setTimeout(startApp, 400); }, 1000);
+      setTimeout(() => { s.style.opacity = '0'; s.style.transform = 'scale(1.1)'; setTimeout(startApp, 300); }, splashDelay);
     }
   }
-  setTimeout(typeChar, 600);
+  setTimeout(typeChar, 100);
 }
 init();

@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 clearCache(true)
 
                 settings.apply {
-                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     allowFileAccess = true

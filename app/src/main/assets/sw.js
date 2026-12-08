@@ -1,9 +1,9 @@
-const CACHE_NAME = 'schuppenwerkstatt-v4.5.2';
+const CACHE_NAME = 'schuppenwerkstatt-v4.6';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=4.5.2',
-  './app.js?v=4.5.2',
+  './styles.css?v=4.6',
+  './app.js?v=4.6',
   './manifest.json',
   './icon.jpg'
 ];
@@ -22,10 +22,25 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  // Niemals Firebase/Google Domains abfangen
+
+  // Static Firebase SDKs (Cache-First)
+  if (url.hostname.includes('gstatic.com')) {
+    e.respondWith(
+      caches.match(e.request).then(cachedResponse => {
+        return cachedResponse || fetch(e.request).then(networkResponse => {
+          return caches.open(CACHE_NAME).then(cache => {
+            cache.put(e.request, networkResponse.clone());
+            return networkResponse;
+          });
+        });
+      })
+    );
+    return;
+  }
+
+  // Niemals Firebase API Domains abfangen
   if (
     url.hostname.includes('googleapis.com') ||
-    url.hostname.includes('gstatic.com') ||
     url.hostname.includes('firebaseio.com') ||
     url.hostname.includes('firebaseapp.com') ||
     url.hostname.includes('firebasestorage.app')
