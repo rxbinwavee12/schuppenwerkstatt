@@ -592,11 +592,13 @@ function renderDashboard() {
     avatars = '<span class="text-small" style="margin-left:12px;">Keiner da...</span>';
   }
 
+  const myUid = auth?.currentUser?.uid || live.currentUser?.id || live.currentUser?.uid;
   const poll = live.polls && live.polls.length > 0 ? live.polls[0] : null;
   let totalVotes = 0;
   if(poll && poll.votes) {
       totalVotes = Object.keys(poll.votes).length;
   }
+  const myVote = (poll && poll.votes && myUid) ? poll.votes[myUid] : undefined;
   const myAvatarUrl = live.currentUser.avatarDataUrl || live.currentUser.avatar;
   const myAvatar = myAvatarUrl ? `<img src="${myAvatarUrl}" style="width:100%;height:100%;object-fit:cover;">` : live.currentUser.name.substring(0,2).toUpperCase();
 
@@ -647,12 +649,14 @@ function renderDashboard() {
         <div style="display:flex; flex-direction:column; gap:12px;">
           ${poll.opts.map((o, idx) => {
             let optVotes = 0;
-            if(poll.votes) Object.values(poll.votes).forEach(v => { if(v===idx) optVotes++; });
+            if(poll.votes) Object.values(poll.votes).forEach(v => { if(Number(v)===idx) optVotes++; });
+            const isMyChoice = (myVote !== undefined && Number(myVote) === idx);
+            const pct = totalVotes ? Math.round((optVotes / totalVotes) * 100) : 0;
             return `
-            <div onclick="votePoll('${poll.id}', ${idx})" style="position:relative; background:var(--surface-elevated); border:1px solid var(--border); padding:16px; border-radius:14px; overflow:hidden; cursor:pointer;">
-              <div style="position:absolute; top:0; left:0; bottom:0; width:${totalVotes? (optVotes/totalVotes*100):0}%; background:var(--accent-glow); transition:width 0.4s ease;"></div>
+            <div data-action="vote-poll" data-poll-id="${poll.id}" data-option-idx="${idx}" style="position:relative; background:var(--surface-elevated); border:1px solid ${isMyChoice ? 'var(--accent)' : 'var(--border)'}; padding:16px; border-radius:14px; overflow:hidden; cursor:pointer;">
+              <div style="position:absolute; top:0; left:0; bottom:0; width:${pct}%; background:${isMyChoice ? 'var(--accent-glow)' : 'rgba(255,255,255,0.05)'}; transition:width 0.4s ease;"></div>
               <div style="position:relative; z-index:1; display:flex; justify-content:space-between; font-weight:700; font-size:15px;">
-                <span>${o}</span><span style="color:var(--accent);">${optVotes}</span>
+                <span>${isMyChoice ? '✓ ' : ''}${o}</span><span style="color:${isMyChoice ? 'var(--accent)' : 'var(--text-muted)'};">${optVotes} (${pct}%)</span>
               </div>
             </div>`;
           }).join('')}
@@ -1043,7 +1047,7 @@ function renderCrew() {
       </div>
     </div>
     <div style="text-align:center; margin-top:32px; margin-bottom:12px;">
-      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.3.1 – Fix Profile Crash</span>
+      <span style="background:var(--accent-glow); color:var(--accent); font-weight:700; font-size:13px; padding:6px 14px; border-radius:14px;">Build v5.3.2 – Spontan-Umfragen Fix</span>
     </div>`;
 }
 
@@ -1313,10 +1317,31 @@ window.buyDrink = async function(id, price, qty) {
 };
 
 window.votePoll = async function(pollId, optIdx) {
+  if (!live.currentUser || Number.isNaN(optIdx)) return;
   vibrate(10);
   try {
-    await db.collection('polls').doc(pollId).set({ [`votes.${live.currentUser.id}`]: optIdx }, {merge: true});
-  } catch(e) { showToast('Sync-Fehler: ' + (e.code||e.message), 'error'); }
+    const uid = auth?.currentUser?.uid || live.currentUser?.id || live.currentUser?.uid;
+    if (!uid) throw new Error('Nicht angemeldet');
+    const poll = live.polls.find(p => p.id === pollId);
+    const currentVote = (poll && poll.votes) ? poll.votes[uid] : undefined;
+
+    const pollRef = db.collection('polls').doc(pollId);
+    if (currentVote !== undefined && Number(currentVote) === optIdx) {
+      await pollRef.update({
+        [`votes.${uid}`]: firebase.firestore.FieldValue.delete(),
+        updatedAt: Date.now()
+      });
+      showToast('Stimme zurückgezogen', 'ok');
+    } else {
+      await pollRef.update({
+        [`votes.${uid}`]: optIdx,
+        updatedAt: Date.now()
+      });
+      showToast('Stimme gezählt!', 'ok');
+    }
+  } catch(err) {
+    showToast('Abstimm-Fehler: ' + (err.code || err.message), 'error');
+  }
 };
 
 window.voteSong = async function(songId) {
@@ -1518,6 +1543,13 @@ document.body.addEventListener('click', e => {
     currentTab = p; renderApp(i1 < i2 ? 'fade-slide-left' : 'fade-slide-right');
   } else if (a === 'view-profile') {
     openUserProfileModal(p);
+  } else if (a === 'vote-poll') {
+    vibrate(10);
+    const pollId = btn.dataset.pollId;
+    const optIdx = Number(btn.dataset.optionIdx);
+    if (pollId && !Number.isNaN(optIdx)) {
+      votePoll(pollId, optIdx);
+    }
   } else if (a === 'del-poll') {
     vibrate(10);
     const pollObj = live.polls.find(x => x.id === p);
